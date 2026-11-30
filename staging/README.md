@@ -18,10 +18,10 @@ Timer values in staging:
 
 | Constant | Production | Staging |
 |---|---|---|
-| `UNSTAKE_DELAY` | 72 hours | 30 minutes |
-| `THOR_EXIT_DELAY` / `THOR_EXIT_FULL_TIME` | 30 / 90 days | 1 / 3 hours |
-| `YTHOR_EXIT_DELAY` / `YTHOR_EXIT_RAMP` | 120 days / 4 years | 4 / 12 hours |
-| `CONTRIBUTOR_CLIFF` / `CONTRIBUTOR_DURATION` | 180 days / 2.5 years | 6 / 6 hours |
+| `UNSTAKE_DELAY` | 72 hours | 3 minutes |
+| `THOR_EXIT_DELAY` / `THOR_EXIT_FULL_TIME` | 30 / 90 days | 3 / 9 minutes |
+| `YTHOR_EXIT_DELAY` / `YTHOR_EXIT_RAMP` | 120 days / 4 years | 12 / 20 minutes |
+| `CONTRIBUTOR_CLIFF` / `CONTRIBUTOR_DURATION` | 180 days / 2.5 years | 6 minutes / 6 hours |
 
 `0x19b293d784331f33a8043724862E6c78CE5800ce` is the staging operator: CommissionVault operator, MetroDistributor operator, auto-compound keeper and Maple mock permission admin. The Metro worker signs with it.
 
