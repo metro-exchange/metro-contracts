@@ -21,7 +21,7 @@ index 8cffcf6..d84ee4d 100644
 -    uint64 private constant CONTRIBUTOR_CLIFF = 180 days;
 -    uint64 private constant CONTRIBUTOR_DURATION = (5 * 365 days) / 2;
 +    uint64 private constant CONTRIBUTOR_CLIFF = 360 seconds;
-+    uint64 private constant CONTRIBUTOR_DURATION = 21600 seconds;
++    uint64 private constant CONTRIBUTOR_DURATION = 720 seconds;
  
      struct Position {
          uint128 principal;
@@ -48,7 +48,7 @@ index cdf48d1..e949881 100644
 +    uint64 public constant CONTRIBUTOR_CLIFF = 360 seconds;
  
 -    uint64 public constant CONTRIBUTOR_DURATION = (5 * 365 days) / 2;
-+    uint64 public constant CONTRIBUTOR_DURATION = 21600 seconds;
++    uint64 public constant CONTRIBUTOR_DURATION = 720 seconds;
  
      uint256 public totalLockedShares;
  
