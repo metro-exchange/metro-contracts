@@ -27,7 +27,11 @@ abstract contract LedgerScript is Script {
             string[] memory cells = vm.split(lines[i], ",");
             uint256 amount = vm.parseUint(cells[1]);
             if (amount == 0) continue;
-            accounts[rows] = vm.parseAddress(cells[0]);
+            address account = vm.parseAddress(cells[0]);
+            for (uint256 j; j < rows; ++j) {
+                if (accounts[j] == account) revert(string.concat("duplicate ledger row for ", vm.toString(account)));
+            }
+            accounts[rows] = account;
             amounts[rows] = amount;
             ++rows;
         }

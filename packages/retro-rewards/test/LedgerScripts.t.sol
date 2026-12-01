@@ -103,6 +103,19 @@ contract LedgerScriptsTest is Test {
         vm.setEnv("TREASURY", vm.toString(TREASURY));
         vm.setEnv("BURN_VAULT", vm.toString(OUTSIDER));
         _expectVerifyRevert(_deploy(token, TREASURY, OUTSIDER, accounts, amounts), "ledger has no burnVault row");
+        vm.setEnv("BURN_VAULT", vm.toString(BURN_VAULT));
+
+        accounts = new address[](4);
+        amounts = new uint256[](4);
+        (accounts[0], amounts[0]) = (TREASURY, 10);
+        (accounts[1], amounts[1]) = (BURN_VAULT, 20);
+        (accounts[2], amounts[2]) = (address(0xA11CE), 30);
+        (accounts[3], amounts[3]) = (address(0xB0B), 30);
+        vm.setEnv("LEDGER_PATH", "test/fixtures/ledger-duplicate.csv");
+        _expectVerifyRevert(
+            _deploy(token, TREASURY, BURN_VAULT, accounts, amounts),
+            string.concat("duplicate ledger row for ", vm.toString(address(0xA11CE)))
+        );
     }
 
     function _single(address account) internal pure returns (address[] memory accounts) {

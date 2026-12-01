@@ -29,7 +29,7 @@ address,amount
 
 - The header line `address,amount` is required.
 - Amounts are integers in the token's smallest unit (micro-USDC for USDC).
-- One row per address. If an address is owed from several sources (for example the treasury is also a staker), the file carries one row with the summed amount.
+- One row per address. If an address is owed from several sources (for example the treasury is also a staker), the file carries one row with the summed amount. Both scripts reject a file that lists the same address in two rows with amount > 0.
 - Rows for `treasury` and `burnVault` must be present; the verify script fails without them.
 - Rows with amount `0` are skipped by both scripts.
 
@@ -52,7 +52,7 @@ Both scripts read the same inputs (see `.env.example`):
 | `LEDGER_CLAIM` | verify | Deployed `LedgerClaim` |
 
 - `script/DeployLedgerClaim.s.sol` deploys `LedgerClaim` with the broadcasting account as owner and loads every non-zero row in batches of 200 (about 5M gas per batch). It does not transfer ownership, fund or finalize.
-- `script/VerifyLedgerClaim.s.sol` is read-only. It exits non-zero unless `claimToken`, `treasury` and `burnVault` match the inputs, the file has treasury and burnVault rows, every file row matches `allocation(account)`, `accountCount()` equals the number of rows and `totalAllocated()` equals their sum. Since a row can be loaded only once, matching every row plus the count proves the contract holds no extra row. It then logs owner, `finalized`, `totalClaimed`, the contract's token balance and the amount still owed; those values are printed, not checked.
+- `script/VerifyLedgerClaim.s.sol` is read-only. It exits non-zero unless `claimToken`, `treasury` and `burnVault` match the inputs, the file has treasury and burnVault rows, every file row matches `allocation(account)`, `accountCount()` equals the number of rows and `totalAllocated()` equals their sum. Since file addresses are unique and a row can be loaded only once, matching every row plus the count proves the contract holds no extra row. It then logs owner, `finalized`, `totalClaimed`, the contract's token balance and the amount still owed; those values are printed, not checked.
 
 ## Production run (Ethereum, USDC)
 
