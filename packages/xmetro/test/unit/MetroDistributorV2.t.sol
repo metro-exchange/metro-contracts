@@ -8,7 +8,7 @@ import {MetroDistributorV2} from "../../src/MetroDistributorV2.sol";
 import {xMETRO} from "../../src/xMETRO.sol";
 import {MetroDistributorFixture} from "../mocks/MetroDistributorFixture.sol";
 import {MockCommissionVault} from "../mocks/MockCommissionVault.sol";
-import {MetroDistributorV2Harness} from "../mocks/MetroDistributorV2Harness.sol";
+import {MockUniswapV2Router} from "../mocks/MockUniswapV2Router.sol";
 
 contract MetroDistributorV2Test is MetroDistributorFixture {
     address internal constant DEAD = 0x000000000000000000000000000000000000dEaD;
@@ -19,18 +19,13 @@ contract MetroDistributorV2Test is MetroDistributorFixture {
     address internal operator = makeAddr("operator");
     address internal outsider = makeAddr("outsider");
     address internal treasury = makeAddr("treasury");
-    address internal swapSink = makeAddr("swapSink");
 
     function setUp() public {
         _deployTokens();
         xmetro = _deployCoreWithStaker(100 ether);
         distributor = new MetroDistributorV2(address(xmetro), treasury, address(this));
-        _bind(distributor);
-    }
-
-    function _bind(MetroDistributorV2 target) internal {
-        xmetro.setRewardDistributor(address(target));
-        target.setOperator(operator, true);
+        xmetro.setRewardDistributor(address(distributor));
+        distributor.setOperator(operator, true);
     }
 
     function test_DefaultsAndMetroBinding() public {
@@ -62,13 +57,6 @@ contract MetroDistributorV2Test is MetroDistributorFixture {
         assertEq(distributor.buybackBps(), 0);
     }
 
-    function test_ProductionBuybackRevertsUntilImplemented() public {
-        usdc.mint(address(distributor), 100e6);
-        vm.prank(operator);
-        vm.expectRevert(MetroDistributorV2.BuybackNotImplemented.selector);
-        distributor.distribute(0);
-    }
-
     function test_ProductionDistributeWorksWithBuybackDisabled() public {
         distributor.setBucketBps(7_500, 2_500, 0);
         usdc.mint(address(distributor), 100e6);
@@ -80,54 +68,59 @@ contract MetroDistributorV2Test is MetroDistributorFixture {
         assertEq(usdc.balanceOf(treasury), 25e6);
     }
 
-    function test_HarnessBuysBackAndBurnsInline() public {
-        MetroDistributorV2Harness harness =
-            new MetroDistributorV2Harness(address(xmetro), treasury, address(this), swapSink);
-        _bind(harness);
-        MockCommissionVault vault = new MockCommissionVault(address(usdc), 100e6, address(harness));
-        harness.setCommissionVault(address(vault));
-        harness.setMaxCommissionSplitBps(1_000);
-        harness.setMetroOut(42 ether);
-        metro.mint(address(harness), 42 ether);
-        usdc.mint(address(harness), 1_000e6);
+    function test_DefaultSplitSetsAsideBuybackBucket() public {
+        MockCommissionVault vault = new MockCommissionVault(address(usdc), 100e6, address(distributor));
+        distributor.setCommissionVault(address(vault));
+        distributor.setMaxCommissionSplitBps(1_000);
+        usdc.mint(address(distributor), 1_000e6);
 
-        vm.expectEmit(true, false, false, true, address(harness));
-        emit MetroDistributorBase.TreasuryPaid(treasury, 225e6);
-        vm.expectEmit(false, false, false, true, address(harness));
-        emit MetroDistributorV2.BuybackExecuted(180e6, 42 ether);
-        vm.expectEmit(false, false, false, true, address(harness));
-        emit MetroDistributorV2.MetroBurned(42 ether);
-        vm.expectEmit(true, false, false, true, address(harness));
-        emit MetroDistributorBase.RewardsDistributed(operator, 495e6, uint64(block.timestamp));
-        vm.expectEmit(true, false, false, true, address(harness));
+        vm.expectEmit(true, false, false, true, address(distributor));
         emit MetroDistributorBase.Distributed(operator, 1_000e6, 100e6, 495e6, 225e6, 180e6, uint64(block.timestamp));
         vm.prank(operator);
-        harness.distribute(0);
+        distributor.distribute(0);
 
-        assertEq(metro.balanceOf(DEAD), 42 ether);
-        assertEq(metro.balanceOf(address(harness)), 0);
-        assertEq(usdc.balanceOf(swapSink), 180e6);
+        assertEq(distributor.pendingBuyback(), 180e6);
+        assertEq(usdc.balanceOf(address(distributor)), 180e6);
         assertEq(usdc.balanceOf(address(xmetro)), 495e6);
-        assertEq(usdc.balanceOf(address(harness)), 0);
     }
 
-    function test_HarnessZeroMetroOutSkipsBurnLeg() public {
-        MetroDistributorV2Harness harness =
-            new MetroDistributorV2Harness(address(xmetro), treasury, address(this), swapSink);
-        _bind(harness);
-        usdc.mint(address(harness), 100e6);
-
-        vm.recordLogs();
+    function test_BuybackDisabledKeepsExistingPendingBuyable() public {
+        MockUniswapV2Router router = new MockUniswapV2Router();
+        distributor.setRouters(address(router), address(0));
+        metro.mint(address(router), 1_000 ether);
+        usdc.mint(address(distributor), 100e6);
         vm.prank(operator);
-        harness.distribute(0);
-        Vm.Log[] memory logs = vm.getRecordedLogs();
-        bool buybackLogged;
-        for (uint256 i; i < logs.length; ++i) {
-            assertTrue(logs[i].topics[0] != MetroDistributorV2.MetroBurned.selector);
-            if (logs[i].topics[0] == MetroDistributorV2.BuybackExecuted.selector) buybackLogged = true;
-        }
-        assertTrue(buybackLogged);
-        assertEq(usdc.balanceOf(swapSink), 20e6);
-        assertEq(metro.balanceOf(DEAD), 0);
+        distributor.distribute(0);
+
+        distributor.setBucketBps(7_500, 2_500, 0);
+        usdc.mint(address(distributor), 100e6);
+        vm.prank(operator);
+        distributor.distribute(0);
+        assertEq(distributor.pendingBuyback(), 20e6);
+
+        address[] memory path = new address[](2);
+        path[0] = address(usdc);
+        path[1] = address(metro);
+        vm.prank(operator);
+        distributor.buyback(
+            20e6, 1, block.timestamp + 1, abi.encode(keccak256("XMETRO_SWAP_V2"), uint8(0), 20e6, abi.encode(path))
+        );
+        assertEq(metro.balanceOf(DEAD), 20 ether);
+        assertEq(distributor.pendingBuyback(), 0);
+    }
+
+    function test_BurnAddressDefaultsToDeadAndOwnerCanChangeIt() public {
+        assertEq(distributor.burnAddress(), DEAD);
+        vm.expectRevert(MetroDistributorV2.ZeroBurnAddress.selector);
+        distributor.setBurnAddress(address(0));
+        vm.prank(outsider);
+        vm.expectRevert(abi.encodeWithSignature("OwnableUnauthorizedAccount(address)", outsider));
+        distributor.setBurnAddress(outsider);
+
+        address fund = makeAddr("assistanceFund");
+        vm.expectEmit(true, true, false, true, address(distributor));
+        emit MetroDistributorV2.BurnAddressUpdated(DEAD, fund);
+        distributor.setBurnAddress(fund);
+        assertEq(distributor.burnAddress(), fund);
     }
 }

@@ -240,6 +240,7 @@ deploy_system() {
   log "packages/xmetro script/DeployMetroDistributor.s.sol"
   (cd "$WORK/xmetro" && DISTRIBUTOR_VERSION=1 DISTRIBUTOR_OWNER="$OWNER" DISTRIBUTOR_XMETRO="$xmetro" \
     DISTRIBUTOR_COMMISSION_VAULT="$vault" DISTRIBUTOR_FORWARDER="$ZERO" DISTRIBUTOR_OPERATORS="$STAGING_OPERATOR" \
+    DISTRIBUTOR_ROUTER_V2="$router_v2" DISTRIBUTOR_ONEINCH_ROUTER="$(cfg .external.oneInchRouter)" \
     FOUNDRY_PROFILE=deploy forge script script/DeployMetroDistributor.s.sol:DeployMetroDistributor \
     --rpc-url "$RPC_URL" --broadcast --slow "${SCRIPT_SIGNER[@]}") \
     >>"$FORGE_LOG" 2>&1 || fail_log DeployMetroDistributor.s.sol
@@ -287,6 +288,8 @@ deploy_system() {
   expect "CommissionVault.distributor" "$(call "$vault" "distributor()(address)")" "$distributor"
   expect "MetroDistributorV1.commissionVault" "$(call "$distributor" "commissionVault()(address)")" "$vault"
   expect "MetroDistributorV1.forwarder" "$(call "$distributor" "forwarder()(address)")" "$forwarder"
+  expect "MetroDistributorV1.routerV2" "$(call "$distributor" "routerV2()(address)")" "$router_v2"
+  expect "MetroDistributorV1.oneInchRouter" "$(call "$distributor" "oneInchRouter()(address)")" "$(cfg .external.oneInchRouter)"
   expect "RateLimitedForwarder.recipient" "$(call "$forwarder" "recipient()(address)")" "$distributor"
   expect "RateLimitedForwarder.paused after unpause" "$(call "$forwarder" "paused()(bool)")" false
   expect "METRO.isMinter(owner)" "$(call "$metro" "isMinter(address)(bool)" "$OWNER")" false
