@@ -36,8 +36,9 @@
         "deployBlock": 64626041
       },
       "MetroDistributorV1": {
-        "address": "0xBf27f44597DaCaC46dEd0C51c9b5919670663481",
-        "deployBlock": 64626169
+        "address": "0x6A840e90320945b3b999a75A93B2c18EB552AF55",
+        "deployBlock": 65281312,
+        "sourceCommit": "d4f5eb9"
       },
       "XMetroDeFiAdapterProxy": {
         "address": "0x77830cb818095D1b46baD84EfA1b1659160f3C08",
@@ -259,7 +260,12 @@
       "contracts.CommissionVault": "0xf8f6cf326519Bc798c1F6f62fbBa255120f2F610",
       "contracts.RateLimitedForwarder": "0x72622138fe7A143131b499506849BD28B4Ea8934",
       "pools.METRO/USDC": "0x0F4B729be4bff21786864adda68C887df3cc1CBD",
-      "sourceCommit": "7055aa0"
+      "sourceCommit": "7055aa0",
+      "contracts.MetroDistributorV1Buyback": "0x107b3cc630787E9b72ECc08cC5c034F4a9967743"
+    },
+    "distributor-2026-12-02": {
+      "MetroDistributorV1": "0xBf27f44597DaCaC46dEd0C51c9b5919670663481",
+      "sourceCommit": "3ae2c78"
     }
   }
 }
