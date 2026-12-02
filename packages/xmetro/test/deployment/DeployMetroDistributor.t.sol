@@ -12,6 +12,7 @@ import {ERC20Mintable} from "../mocks/ERC20Mintable.sol";
 import {MockCommissionVault} from "../mocks/MockCommissionVault.sol";
 import {MetroDistributorFixture} from "../mocks/MetroDistributorFixture.sol";
 import {MockRateLimitedForwarder} from "../mocks/MockRateLimitedForwarder.sol";
+import {MockUniswapV2Router} from "@metro/swap/test/mocks/MockUniswapV2Router.sol";
 
 contract DeployMetroDistributorTest is MetroDistributorFixture {
     using stdJson for string;
@@ -26,12 +27,14 @@ contract DeployMetroDistributorTest is MetroDistributorFixture {
     XMetroCore internal core;
     MockCommissionVault internal vault;
     MockRateLimitedForwarder internal forwarder;
+    MockUniswapV2Router internal router;
 
     function setUp() public {
         _deployTokens();
         core = _deployCoreWithStaker(100 ether);
         vault = new MockCommissionVault(address(usdc), 50e6, makeAddr("old-distributor"));
         forwarder = new MockRateLimitedForwarder(address(usdc), makeAddr("old-distributor"));
+        router = new MockUniswapV2Router();
 
         vm.setEnv("EXPECTED_CHAIN_ID", vm.toString(block.chainid));
         vm.setEnv("DEPLOYER_PRIVATE_KEY", vm.toString(DEPLOYER_KEY));
@@ -41,6 +44,7 @@ contract DeployMetroDistributorTest is MetroDistributorFixture {
         vm.setEnv("DISTRIBUTOR_FORWARDER", vm.toString(address(forwarder)));
         vm.setEnv("DISTRIBUTOR_TREASURY", vm.toString(treasury));
         vm.setEnv("DISTRIBUTOR_POL_VAULT", vm.toString(polVault));
+        vm.setEnv("DISTRIBUTOR_ROUTER_V2", vm.toString(address(router)));
         vm.setEnv("DISTRIBUTOR_MAX_COMMISSION_SPLIT_BPS", "1000");
         vm.setEnv("DISTRIBUTOR_OPERATORS", string.concat(vm.toString(operatorA), ",", vm.toString(operatorB)));
     }
@@ -62,19 +66,13 @@ contract DeployMetroDistributorTest is MetroDistributorFixture {
         _executeOwnerBatch(v1);
         _distribute(v1);
         assertEq(usdc.balanceOf(address(vault)), 10e6);
-        assertEq(usdc.balanceOf(polVault), 22_500_000);
+        assertEq(usdc.balanceOf(polVault), 13_500_000);
 
         vm.setEnv("DISTRIBUTOR_VERSION", "2");
         MetroDistributorV2 v2 = MetroDistributorV2(new DeployMetroDistributor().run());
         _assertDeployment(v2, 2);
         assertEq(vm.readFile(_path(2)).readAddress(".polVault"), address(0));
         _executeOwnerBatch(v2);
-        usdc.mint(address(forwarder), 100e6);
-        vm.prank(operatorA);
-        vm.expectRevert(MetroDistributorV2.BuybackNotImplemented.selector);
-        v2.distribute(0);
-        vm.prank(finalOwner);
-        v2.setBucketBps(7_500, 2_500, 0);
         _distribute(v2);
     }
 
@@ -97,6 +95,10 @@ contract DeployMetroDistributorTest is MetroDistributorFixture {
         assertEq(json.readAddress(".treasury"), treasury);
         assertEq(json.readAddress(".pendingOwner"), finalOwner);
         assertEq(json.readUint(".plannedMaxCommissionSplitBps"), 1_000);
+        assertEq(distributor.routerV2(), address(router));
+        assertEq(distributor.oneInchRouter(), address(0));
+        assertEq(json.readAddress(".routerV2"), address(router));
+        assertEq(json.readAddress(".oneInchRouter"), address(0));
     }
 
     function _executeOwnerBatch(MetroDistributorBase distributor) internal {
@@ -116,7 +118,7 @@ contract DeployMetroDistributorTest is MetroDistributorFixture {
         vm.prank(operatorA);
         distributor.distribute(0);
         assertGt(usdc.balanceOf(address(core)), coreBefore);
-        assertEq(usdc.balanceOf(address(distributor)), 0);
+        assertEq(usdc.balanceOf(address(distributor)), distributor.pendingBuyback());
     }
 
     function _path(uint256 version) internal view returns (string memory) {

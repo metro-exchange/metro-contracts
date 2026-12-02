@@ -200,11 +200,9 @@ contract MetroDistributorV1Test is MetroDistributorFixture {
         vm.expectEmit(true, false, false, true, address(distributor));
         emit MetroDistributorBase.TreasuryPaid(treasury, 225e6);
         vm.expectEmit(true, false, false, true, address(distributor));
-        emit MetroDistributorV1.PolVaultFunded(polVault, 225e6);
+        emit MetroDistributorV1.PolVaultFunded(polVault, 135e6);
         vm.expectEmit(false, false, false, true, address(distributor));
         emit MetroDistributorV1.PolBuybackAllocated(90e6);
-        vm.expectEmit(false, false, false, true, address(distributor));
-        emit MetroDistributorV1.PolLiquidityAllocated(135e6);
         vm.expectEmit(true, false, false, true, address(distributor));
         emit MetroDistributorBase.RewardsDistributed(operator, 450e6, uint64(block.timestamp));
         vm.expectEmit(true, false, false, true, address(distributor));
@@ -213,10 +211,11 @@ contract MetroDistributorV1Test is MetroDistributorFixture {
 
         assertEq(usdc.balanceOf(address(vault)), 100e6);
         assertEq(usdc.balanceOf(treasury), 225e6);
-        assertEq(usdc.balanceOf(polVault), 225e6);
+        assertEq(usdc.balanceOf(polVault), 135e6);
         assertEq(usdc.balanceOf(address(xmetro)), 450e6);
         assertEq(xmetro.claimable(staker), 450e6);
-        assertEq(usdc.balanceOf(address(distributor)), 0);
+        assertEq(distributor.pendingBuyback(), 90e6);
+        assertEq(usdc.balanceOf(address(distributor)), 90e6);
         assertEq(usdc.allowance(address(distributor), address(xmetro)), 0);
     }
 
@@ -224,11 +223,9 @@ contract MetroDistributorV1Test is MetroDistributorFixture {
         usdc.mint(address(distributor), 10);
 
         vm.expectEmit(true, false, false, true, address(distributor));
-        emit MetroDistributorV1.PolVaultFunded(polVault, 2);
+        emit MetroDistributorV1.PolVaultFunded(polVault, 1);
         vm.expectEmit(false, false, false, true, address(distributor));
         emit MetroDistributorV1.PolBuybackAllocated(1);
-        vm.expectEmit(false, false, false, true, address(distributor));
-        emit MetroDistributorV1.PolLiquidityAllocated(1);
         _distribute(0);
     }
 
@@ -237,7 +234,8 @@ contract MetroDistributorV1Test is MetroDistributorFixture {
         _distribute(0);
         assertEq(usdc.balanceOf(address(xmetro)), 50e6);
         assertEq(usdc.balanceOf(treasury), 25e6);
-        assertEq(usdc.balanceOf(polVault), 25e6);
+        assertEq(usdc.balanceOf(polVault), 15e6);
+        assertEq(distributor.pendingBuyback(), 10e6);
     }
 
     function test_State_ForwarderPausedOrEmptyRoutesBalanceOrReverts() public {
@@ -296,16 +294,16 @@ contract MetroDistributorV1Test is MetroDistributorFixture {
         usdc.mint(address(distributor), 100e6);
         _distribute(40e6);
         assertEq(usdc.balanceOf(address(xmetro)), 20e6);
-        assertEq(usdc.balanceOf(address(distributor)), 60e6);
+        assertEq(usdc.balanceOf(address(distributor)), 60e6 + distributor.pendingBuyback());
 
         _distribute(60e6);
         assertEq(usdc.balanceOf(address(xmetro)), 50e6);
-        assertEq(usdc.balanceOf(address(distributor)), 0);
+        assertEq(usdc.balanceOf(address(distributor)), distributor.pendingBuyback());
 
         usdc.mint(address(distributor), 10e6);
         _distribute(1_000e6);
         assertEq(usdc.balanceOf(address(xmetro)), 55e6);
-        assertEq(usdc.balanceOf(address(distributor)), 0);
+        assertEq(usdc.balanceOf(address(distributor)), distributor.pendingBuyback());
     }
 
     function test_State_DirectTransferIsIncludedWithForwarderPull() public {
@@ -343,7 +341,7 @@ contract MetroDistributorV1Test is MetroDistributorFixture {
 
         assertEq(usdc.balanceOf(address(vault)), 0);
         assertEq(usdc.balanceOf(treasury), 75e6);
-        assertEq(usdc.balanceOf(polVault), 75e6);
+        assertEq(usdc.balanceOf(polVault), 45e6);
 
         usdc.mint(address(distributor), 100e6);
         vm.expectEmit(true, false, false, true, address(distributor));
@@ -359,7 +357,7 @@ contract MetroDistributorV1Test is MetroDistributorFixture {
         vm.expectEmit(true, false, false, true, address(distributor));
         emit MetroDistributorBase.Distributed(operator, 100e6, 0, 50e6, 25e6, 25e6, uint64(block.timestamp));
         _distribute(0);
-        assertEq(usdc.balanceOf(address(distributor)), 0);
+        assertEq(usdc.balanceOf(address(distributor)), distributor.pendingBuyback());
     }
 
     function test_State_CommissionConsumesEverythingSkipsLegs() public {

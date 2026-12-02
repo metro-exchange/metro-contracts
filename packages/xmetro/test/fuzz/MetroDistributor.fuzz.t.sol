@@ -9,16 +9,13 @@ import {xMETRO} from "../../src/xMETRO.sol";
 import {MetroDistributorFixture} from "../mocks/MetroDistributorFixture.sol";
 import {MockCommissionVault} from "../mocks/MockCommissionVault.sol";
 import {MockRateLimitedForwarder} from "../mocks/MockRateLimitedForwarder.sol";
-import {MetroDistributorV2Harness} from "../mocks/MetroDistributorV2Harness.sol";
+import {MetroDistributorV2} from "../../src/MetroDistributorV2.sol";
 
 contract MetroDistributorFuzzTest is MetroDistributorFixture {
-    address internal constant DEAD = 0x000000000000000000000000000000000000dEaD;
-
     xMETRO internal xmetro;
     address internal operator = makeAddr("operator");
     address internal treasury = makeAddr("treasury");
     address internal polVault = makeAddr("polVault");
-    address internal swapSink = makeAddr("swapSink");
 
     function setUp() public {
         _deployTokens();
@@ -61,37 +58,34 @@ contract MetroDistributorFuzzTest is MetroDistributorFixture {
         uint256 commission = usdc.balanceOf(address(vault));
         uint256 remainder = routed - commission;
         uint256 staker = usdc.balanceOf(address(xmetro));
+        uint256 buyback = distributor.pendingBuyback();
         assertEq(commission, Math.min(Math.mulDiv(routed, bps, 10_000), shortfall));
-        assertEq(commission + usdc.balanceOf(treasury) + usdc.balanceOf(polVault) + staker, routed);
-        assertEq(usdc.balanceOf(address(distributor)), balance - routed);
+        assertEq(commission + usdc.balanceOf(treasury) + usdc.balanceOf(polVault) + buyback + staker, routed);
+        assertEq(usdc.balanceOf(address(distributor)), balance - routed + buyback);
         assertEq(usdc.balanceOf(treasury), Math.mulDiv(remainder, 2_500, 10_000));
-        assertEq(usdc.balanceOf(polVault), Math.mulDiv(remainder, 2_500, 10_000));
+        assertEq(buyback, Math.mulDiv(remainder, 1_000, 10_000));
+        assertEq(usdc.balanceOf(polVault), Math.mulDiv(remainder, 2_500, 10_000) - buyback);
         assertApproxEqAbs(staker, Math.mulDiv(remainder, 5_000, 10_000), 2);
         assertGe(staker, Math.mulDiv(remainder, 5_000, 10_000));
         assertEq(usdc.allowance(address(distributor), address(xmetro)), 0);
     }
 
-    function testFuzz_V2BucketTripleSplitsAndBurnsEverythingBought(
+    function testFuzz_V2BucketTripleSplitsAndSetsAsideBuyback(
         uint128 grossSeed,
         uint128 maxSeed,
         uint16 treasurySeed,
-        uint16 buybackSeed,
-        uint96 metroOutSeed
+        uint16 buybackSeed
     ) public {
         uint256 gross = bound(uint256(grossSeed), 1, 1e30);
         uint256 maxAmount = bound(uint256(maxSeed), 0, gross * 2);
         uint16 treasuryBps = uint16(bound(uint256(treasurySeed), 0, 10_000));
         uint16 buybackBps = uint16(bound(uint256(buybackSeed), 0, 10_000 - treasuryBps));
         uint16 stakersBps = 10_000 - treasuryBps - buybackBps;
-        uint256 metroOut = bound(uint256(metroOutSeed), 1, 1e24);
 
-        MetroDistributorV2Harness distributor =
-            new MetroDistributorV2Harness(address(xmetro), treasury, address(this), swapSink);
+        MetroDistributorV2 distributor = new MetroDistributorV2(address(xmetro), treasury, address(this));
         xmetro.setRewardDistributor(address(distributor));
         distributor.setOperator(operator, true);
         distributor.setBucketBps(stakersBps, treasuryBps, buybackBps);
-        distributor.setMetroOut(metroOut);
-        metro.mint(address(distributor), metroOut);
         usdc.mint(address(distributor), gross);
 
         vm.prank(operator);
@@ -101,10 +95,9 @@ contract MetroDistributorFuzzTest is MetroDistributorFixture {
         uint256 buyback = Math.mulDiv(routed, buybackBps, 10_000);
         uint256 staker = usdc.balanceOf(address(xmetro));
         assertEq(usdc.balanceOf(treasury), Math.mulDiv(routed, treasuryBps, 10_000));
-        assertEq(usdc.balanceOf(swapSink), buyback);
+        assertEq(distributor.pendingBuyback(), buyback);
         assertEq(usdc.balanceOf(treasury) + buyback + staker, routed);
         assertApproxEqAbs(staker, Math.mulDiv(routed, stakersBps, 10_000), 2);
-        assertEq(usdc.balanceOf(address(distributor)), gross - routed);
-        assertEq(metro.balanceOf(DEAD), buyback == 0 ? 0 : metroOut);
+        assertEq(usdc.balanceOf(address(distributor)), gross - routed + buyback);
     }
 }

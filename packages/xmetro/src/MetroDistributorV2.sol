@@ -1,38 +1,33 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.38;
 
-import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-
 import {MetroDistributorBase} from "./MetroDistributorBase.sol";
 
 contract MetroDistributorV2 is MetroDistributorBase {
     error InvalidBucketBps();
-    error BuybackNotImplemented();
-
-    using SafeERC20 for IERC20;
-
-    address private constant BURN_ADDRESS = 0x000000000000000000000000000000000000dEaD;
-
-    IERC20 public immutable metro;
+    error ZeroBurnAddress();
 
     uint16 public treasuryBps = 2_500;
     uint16 public buybackBps = 2_000;
+    address public burnAddress;
 
     event BucketBpsUpdated(uint16 stakersBps, uint16 treasuryBps, uint16 buybackBps);
-    event BuybackExecuted(uint256 usdcIn, uint256 metroOut);
-    event MetroBurned(uint256 amount);
+    event BurnAddressUpdated(address indexed oldBurnAddress, address indexed newBurnAddress);
 
     constructor(address xMetro_, address treasury_, address owner_) MetroDistributorBase(xMetro_, treasury_, owner_) {
-        metro = xMETRO.METRO();
+        _setBurnAddress(0x000000000000000000000000000000000000dEaD);
         emit BucketBpsUpdated(stakersBps(), treasuryBps, buybackBps);
     }
 
-    function setBucketBps(uint16 stakers, uint16 treasury_, uint16 buyback) external onlyOwner {
-        require(uint256(stakers) + treasury_ + buyback == BPS_DENOMINATOR, InvalidBucketBps());
+    function setBucketBps(uint16 stakers, uint16 treasury_, uint16 buyback_) external onlyOwner {
+        require(uint256(stakers) + treasury_ + buyback_ == BPS_DENOMINATOR, InvalidBucketBps());
         treasuryBps = treasury_;
-        buybackBps = buyback;
-        emit BucketBpsUpdated(stakers, treasury_, buyback);
+        buybackBps = buyback_;
+        emit BucketBpsUpdated(stakers, treasury_, buyback_);
+    }
+
+    function setBurnAddress(address newBurnAddress) external onlyOwner {
+        _setBurnAddress(newBurnAddress);
     }
 
     function stakersBps() public view returns (uint16) {
@@ -43,18 +38,17 @@ contract MetroDistributorV2 is MetroDistributorBase {
         return (treasuryBps, buybackBps);
     }
 
-    function _routeMarketSupport(uint256 amount, uint256) internal override {
-        uint256 metroOut = _buyMetro(amount);
-        emit BuybackExecuted(amount, metroOut);
-        if (metroOut != 0) {
-            metro.safeTransfer(BURN_ADDRESS, metroOut);
-            emit MetroBurned(metroOut);
-        }
+    function _allocateMarketSupport(uint256 amount, uint256) internal pure override returns (uint256) {
+        return amount;
     }
 
-    function _buyMetro(uint256) internal virtual returns (uint256) {
-        // TODO: implement the Uniswap v4 USDC->METRO swap. It must add sandwich/MEV protection
-        // (operator-supplied minMetroOut and/or an on-chain price bound, private RPC submission).
-        revert BuybackNotImplemented();
+    function _buybackRecipient() internal view override returns (address) {
+        return burnAddress;
+    }
+
+    function _setBurnAddress(address newBurnAddress) private {
+        require(newBurnAddress != address(0), ZeroBurnAddress());
+        emit BurnAddressUpdated(burnAddress, newBurnAddress);
+        burnAddress = newBurnAddress;
     }
 }

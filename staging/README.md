@@ -85,6 +85,8 @@ All deploy parameters are in [`staging.env`](staging.env); fixture addresses com
 5. Staging-only steps: grants the new adapter the Maple mock lender permission, seeds the METRO/USDC pool (the owner is a METRO minter only for that mint), and funds the forwarder with TestUSDC.
 6. Checks every binding and that xMETRO's runtime code matches the short-timer build.
 
+MetroDistributorV1 gets both buyback routers from `deployments/staging.json` (`external.uniswapV2Router`, `external.oneInchRouter`). Staging buybacks use dexType 0 against the METRO/USDC V2 pair; 1inch has no route for TestUSDC and staging METRO.
+
 ### After a system deploy
 
 The Metro app does not read `deployments/staging.json` yet. Its staging addresses are copied by hand into `apps/dex-ui/src/config/metro-deployments.ts`, `packages/core/src/metro-staking.ts`, `packages/core/src/thor-migration.ts` and `packages/contracts/src/testbed-config.ts` in the metro repo. Update them, including the deploy blocks. The migration window starts again, and positions on the old contracts stay on the retired addresses.

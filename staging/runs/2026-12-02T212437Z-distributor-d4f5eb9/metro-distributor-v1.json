@@ -1,0 +1,20 @@
+{
+  "chainId": 8453,
+  "deployer": "0x0D5b2b90dc75D4c084590a24385EB2bAe714Dc4a",
+  "distributor": "0x6A840e90320945b3b999a75A93B2c18EB552AF55",
+  "distributorCodehash": "0x834cdbf4f0e1310d455e3e5bbf1ad3916ef645e5508cb202e13fef01b44425df",
+  "forwarder": "0x089F687dD9Dfb22F0467dA5A184B3e4dfb87A973",
+  "oneInchRouter": "0x111111125421cA6dc452d289314280a0f8842A65",
+  "operators": [
+    "0x19b293d784331f33a8043724862E6c78CE5800ce"
+  ],
+  "owner": "0x0D5b2b90dc75D4c084590a24385EB2bAe714Dc4a",
+  "pendingOwner": "0x0000000000000000000000000000000000000000",
+  "plannedCommissionVault": "0xa465928ea4CDBB9bfc592f6AE3A6AF44DA0AA97e",
+  "plannedMaxCommissionSplitBps": 0,
+  "polVault": "0x0D5b2b90dc75D4c084590a24385EB2bAe714Dc4a",
+  "routerV2": "0x4752ba5DBc23f44D87826276BF6Fd6b1C372aD24",
+  "treasury": "0x0D5b2b90dc75D4c084590a24385EB2bAe714Dc4a",
+  "version": 1,
+  "xMETRO": "0x28149ee766b3679cAF6d38a5d8070A7dd929f7D8"
+}
