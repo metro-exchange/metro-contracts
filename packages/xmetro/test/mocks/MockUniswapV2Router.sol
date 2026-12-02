@@ -5,8 +5,8 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 contract MockUniswapV2Router {
     uint256 public outPerIn = 1e12;
-    bool public misreport;
-    bool public underspend;
+    bool private misreport;
+    bool private underspend;
 
     function setOutPerIn(uint256 value) external {
         outPerIn = value;

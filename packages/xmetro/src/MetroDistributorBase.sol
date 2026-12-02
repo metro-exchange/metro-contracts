@@ -243,7 +243,7 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
     {
         (bytes32 domain, uint8 dexType, uint256 maxIn, bytes memory routeData) =
             abi.decode(swapData, (bytes32, uint8, uint256, bytes));
-        require(domain == SWAP_DATA_DOMAIN && maxIn != 0 && amountIn <= maxIn, InvalidSwapRequest());
+        require(domain == SWAP_DATA_DOMAIN && amountIn <= maxIn, InvalidSwapRequest());
         address router;
         if (dexType == DEX_V2) router = routerV2;
         else if (dexType == DEX_ONEINCH) router = oneInchRouter;
@@ -284,10 +284,7 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
         private
         returns (uint256 returnAmount)
     {
-        require(
-            routeData.length >= 4 && bytes4(routeData) == IOneInchAggregationRouterV6.swap.selector,
-            InvalidSwapRequest()
-        );
+        require(bytes4(routeData) == IOneInchAggregationRouterV6.swap.selector, InvalidSwapRequest());
         (address executor, IOneInchAggregationRouterV6.SwapDescription memory desc, bytes memory executorData) =
             abi.decode(_withoutSelector(routeData), (address, IOneInchAggregationRouterV6.SwapDescription, bytes));
         require(
