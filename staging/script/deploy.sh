@@ -304,7 +304,7 @@ deploy_system() {
     --argjson yThorExitRamp "$(call "$xmetro" "YTHOR_EXIT_RAMP()(uint64)")" \
     --argjson contributorCliff "$(call "$xmetro" "CONTRIBUTOR_CLIFF()(uint64)")" \
     --argjson contributorDuration "$(call "$xmetro" "CONTRIBUTOR_DURATION()(uint64)")" \
-    '{unstakeDelay: $unstakeDelay, thorExitDelay: 3600, thorExitFullTime: 10800, yThorExitDelay: 14400,
+    '{unstakeDelay: $unstakeDelay, thorExitDelay: 180, thorExitFullTime: 540, yThorExitDelay: 720,
       yThorExitRamp: $yThorExitRamp, contributorCliff: $contributorCliff, contributorDuration: $contributorDuration}')"
   system="$(jq -n \
     --arg commit "$(git -C "$ROOT" rev-parse --short HEAD)" --argjson timers "$timers" \
