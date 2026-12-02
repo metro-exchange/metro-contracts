@@ -63,7 +63,7 @@ staging/script/deploy.sh system            # rehearsal on a local fork of Base: 
 staging/script/deploy.sh system --live     # deploy to Base
 staging/script/deploy.sh fixtures          # rehearse a fixtures rebuild
 staging/script/deploy.sh fixtures --live
-staging/script/deploy.sh uthor             # rehearse replacing uTHOR alone (and the faucet, which has its address)
+staging/script/deploy.sh uthor             # rehearse replacing uTHOR alone, and the faucet, which holds its address
 staging/script/deploy.sh uthor --live
 ```
 
@@ -117,4 +117,4 @@ cast send <faucet> "setCooldown(uint32)" 300
 cast send <faucet> "withdraw(address,address,uint256)" <token> <to> <amount>
 ```
 
-uTHOR pays TestUSDC to its holders when anyone calls `addRewards(amount)`, from the caller's own TestUSDC after an `approve`; vTHOR pays nothing. The faucet's uTHOR address is fixed, so `deploy.sh uthor` replaces both: the new faucet copies the old one's amounts, spread and cooldown and takes over its stock. Testers' uTHOR in the old vault stays there and redeems as before.
+uTHOR pays TestUSDC to its holders when anyone calls `addRewards(amount)`, from the caller's own TestUSDC after an `approve`; vTHOR pays nothing. The faucet's uTHOR address is fixed, so `deploy.sh uthor` replaces both: the new faucet copies the old one's amounts, spread and cooldown and gets freshly minted stock. The old faucet and vault stay as they are: testers' uTHOR there still redeems, and the app keeps using them until it moves to the new addresses.

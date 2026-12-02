@@ -4,7 +4,7 @@
 #   staging/script/deploy.sh system             rehearse a system redeploy on a local fork of Base
 #   staging/script/deploy.sh system --live      redeploy the system on Base and update deployments/staging.json
 #   staging/script/deploy.sh fixtures [--live]  same for the fixtures (test tokens, mocks, test vaults, faucet, pools)
-#   staging/script/deploy.sh uthor [--live]     same for the uTHOR test vault alone, with a new faucet that takes over the old one's stock
+#   staging/script/deploy.sh uthor [--live]     same for the uTHOR test vault alone, with a new faucet pointing at it
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -106,6 +106,7 @@ save_run() {
 }
 
 save_rehearsal() {
+  [[ -n "$2" ]] || die "empty $1 result"
   mkdir -p "$STAGING/output"
   jq . <<<"$2" >"$STAGING/output/$1-rehearsal.json"
   log "rehearsal passed; result in staging/output/$1-rehearsal.json (deployments/staging.json unchanged)"
@@ -187,7 +188,7 @@ deploy_uthor() {
     forge script script/RedeployUThor.s.sol:RedeployUThor --rpc-url "$RPC_URL" --broadcast --slow "${SCRIPT_SIGNER[@]}") \
     >>"$FORGE_LOG" 2>&1 || fail_log RedeployUThor
   local out="$STAGING/output/uthor.json" run="$STAGING/broadcast/RedeployUThor.s.sol/$CHAIN_ID/run-latest.json"
-  local vault faucet pair getter token
+  local vault faucet pair getter token parts
   vault="$(jq -er .uTHOR "$out")"
   faucet="$(jq -er .TestTokenFaucet "$out")"
 
@@ -200,15 +201,17 @@ deploy_uthor() {
   for pair in thor:TestTHOR yThor:TestYTHOR usdc:TestUSDC; do
     getter="${pair%%:*}" token="${pair#*:}"
     expect "TestTokenFaucet.$getter" "$(call "$faucet" "$getter()(address)")" "$(cfg ".fixtures.tokens.$token.address")"
-    expect "old faucet's $token" "$(call "$(cfg ".fixtures.tokens.$token.address")" "balanceOf(address)(uint256)" "$old_faucet")" 0
+    [[ "$(call "$(cfg ".fixtures.tokens.$token.address")" "balanceOf(address)(uint256)" "$faucet")" != 0 ]] \
+      || die "check failed: the new faucet holds no $token"
   done
 
-  publish_fixtures uthor "$(jq -n \
+  parts="$(jq -n \
     --arg vault "$vault" --argjson vaultBlock "$(broadcast_block "$run" "$vault")" \
     --arg faucet "$faucet" --argjson faucetBlock "$(broadcast_block "$run" "$faucet")" \
     --argjson spread "$(call "$faucet" "spreadBps()(uint16)")" --argjson cooldown "$(call "$faucet" "cooldown()(uint32)")" \
     '{"thorVaults.uTHOR": {address: $vault, deployBlock: $vaultBlock},
-      TestTokenFaucet: {address: $faucet, deployBlock: $faucetBlock, spreadBps: $spread, cooldownSeconds: $cooldown}}')" "$run"
+      TestTokenFaucet: {address: $faucet, deployBlock: $faucetBlock, spreadBps: $spread, cooldownSeconds: $cooldown}}')"
+  publish_fixtures uthor "$parts" "$run"
 }
 
 build_trees() {
