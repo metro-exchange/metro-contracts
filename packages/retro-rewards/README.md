@@ -4,7 +4,7 @@
 
 ## Contract
 
-Constructor: `LedgerClaim(claimToken, treasury, burnVault, initialOwner)`. `claimToken`, `treasury` and `burnVault` are immutable and public. The treasury share and the buyback-and-burn share are ordinary ledger rows for the `treasury` and `burnVault` addresses, so the whole split is visible in one ledger.
+Constructor: `LedgerClaim(claimToken, treasury, initialOwner)`. `claimToken` and `treasury` are immutable and public. `treasury` is stored for reference only: the contract never pays it or reads it, and it has no ledger row. The ledger holds staker rows only; the treasury and buyback-and-burn shares of the window revenue are handled outside this contract.
 
 Lifecycle:
 
@@ -29,8 +29,8 @@ address,amount
 
 - The header line `address,amount` is required.
 - Amounts are integers in the token's smallest unit (micro-USDC for USDC).
-- One row per address. If an address is owed from several sources (for example the treasury is also a staker), the file carries one row with the summed amount. Both scripts reject a file that lists the same address in two rows with amount > 0.
-- Rows for `treasury` and `burnVault` must be present; the verify script fails without them.
+- One row per address. If an address is owed from several sources, the file carries one row with the summed amount. Both scripts reject a file that lists the same address in two rows with amount > 0.
+- The file carries staker rows only. There are no treasury or burn rows.
 - Rows with amount `0` are skipped by both scripts.
 
 Files:
@@ -46,18 +46,17 @@ Both scripts read the same inputs (see `.env.example`):
 | Variable | Used by | Meaning |
 |---|---|---|
 | `CLAIM_TOKEN` | deploy, verify | Token paid out |
-| `TREASURY` | deploy, verify | Treasury ledger address |
-| `BURN_VAULT` | deploy, verify | Buyback-and-burn ledger address |
+| `TREASURY` | deploy, verify | Treasury address stored on the contract for reference |
 | `LEDGER_PATH` | deploy, verify | Ledger file, default `ledger/ledger.csv` |
 | `LEDGER_CLAIM` | verify | Deployed `LedgerClaim` |
 
 - `script/DeployLedgerClaim.s.sol` deploys `LedgerClaim` with the broadcasting account as owner and loads every non-zero row in batches of 200 (about 5M gas per batch). It does not transfer ownership, fund or finalize.
-- `script/VerifyLedgerClaim.s.sol` is read-only. It exits non-zero unless `claimToken`, `treasury` and `burnVault` match the inputs, the file has treasury and burnVault rows, every file row matches `allocation(account)`, `accountCount()` equals the number of rows and `totalAllocated()` equals their sum. Since file addresses are unique and a row can be loaded only once, matching every row plus the count proves the contract holds no extra row. It then logs owner, `finalized`, `totalClaimed`, the contract's token balance and the amount still owed; those values are printed, not checked.
+- `script/VerifyLedgerClaim.s.sol` is read-only. It exits non-zero unless `claimToken` and `treasury` match the inputs, every file row matches `allocation(account)`, `accountCount()` equals the number of rows and `totalAllocated()` equals their sum. Since file addresses are unique and a row can be loaded only once, matching every row plus the count proves the contract holds no extra row. It then logs owner, `finalized`, `totalClaimed`, the contract's token balance and the amount still owed; those values are printed, not checked.
 
 ## Production run (Ethereum, USDC)
 
 1. Commit the production `ledger/ledger.csv`.
-2. `cp .env.example .env` and set `CLAIM_TOKEN` (USDC `0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48`), `TREASURY` and `BURN_VAULT`.
+2. `cp .env.example .env` and set `CLAIM_TOKEN` (USDC `0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48`), and `TREASURY`.
 3. Deploy and load from the deployer EOA:
    ```bash
    forge script script/DeployLedgerClaim.s.sol --rpc-url ethereum --account <deployer> --broadcast --slow --verify
@@ -79,13 +78,12 @@ The Safe must not fund the contract before it has accepted ownership and the ver
 
 ## Staging run (Base, TestUSDC)
 
-Uses the staging owner wallet `0x0D5b2b90dc75D4c084590a24385EB2bAe714Dc4a` as deployer; it stays owner, there is no handover. `ledger/staging.csv` pays 100 TestUSDC to the staging owner (to test `claim()`), 50 to the operator wallet `0x19b293d784331f33a8043724862E6c78CE5800ce`, 25 to the treasury row `0x7D8911eB1C72F0Ba29302bE30301B75Cec81F622` and 20 to the burnVault row `0x000000000000000000000000000000000000dEaD` (195 TestUSDC in total).
+Uses the staging owner wallet `0x0D5b2b90dc75D4c084590a24385EB2bAe714Dc4a` as deployer; it stays owner, there is no handover. `ledger/staging.csv` pays 100 TestUSDC to the staging owner (to test `claim()`) and 50 to the operator wallet `0x19b293d784331f33a8043724862E6c78CE5800ce` (150 TestUSDC in total). `TREASURY` is `0x7D8911eB1C72F0Ba29302bE30301B75Cec81F622`, the staging `forfeitureRecipient`, used as a stand-in.
 
 1. Set in `.env`:
    ```bash
    CLAIM_TOKEN=0x4CE9c2d2e9655793C06cb1087c3aCED034c0f7Aa
    TREASURY=0x7D8911eB1C72F0Ba29302bE30301B75Cec81F622
-   BURN_VAULT=0x000000000000000000000000000000000000dEaD
    LEDGER_PATH=ledger/staging.csv
    ```
 2. Deploy and load:
@@ -95,13 +93,13 @@ Uses the staging owner wallet `0x0D5b2b90dc75D4c084590a24385EB2bAe714Dc4a` as de
 3. Set `LEDGER_CLAIM` and run `forge script script/VerifyLedgerClaim.s.sol --rpc-url base`.
 4. Fund and finalize from the staging owner:
    ```bash
-   cast send 0x4CE9c2d2e9655793C06cb1087c3aCED034c0f7Aa "mint(address,uint256)" $LEDGER_CLAIM 195000000 --rpc-url base --mnemonic <file>
+   cast send 0x4CE9c2d2e9655793C06cb1087c3aCED034c0f7Aa "mint(address,uint256)" $LEDGER_CLAIM 150000000 --rpc-url base --mnemonic <file>
    cast send $LEDGER_CLAIM "finalize()" --rpc-url base --mnemonic <file>
    ```
 5. Claim from the staging owner wallet, then distribute the rest:
    ```bash
    cast send $LEDGER_CLAIM "claim()" --rpc-url base --mnemonic <file>
-   cast send $LEDGER_CLAIM "distribute(address[])" "[0x19b293d784331f33a8043724862E6c78CE5800ce,0x7D8911eB1C72F0Ba29302bE30301B75Cec81F622,0x000000000000000000000000000000000000dEaD]" --rpc-url base --mnemonic <file>
+   cast send $LEDGER_CLAIM "distribute(address[])" "[0x19b293d784331f33a8043724862E6c78CE5800ce]" --rpc-url base --mnemonic <file>
    ```
 
 ## Build and test

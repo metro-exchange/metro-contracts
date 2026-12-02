@@ -10,7 +10,6 @@ import {VerifyLedgerClaim} from "../script/VerifyLedgerClaim.s.sol";
 
 contract LedgerScriptsTest is Test {
     address constant TREASURY = 0x0000000000000000000000000000000000007EA5;
-    address constant BURN_VAULT = 0x000000000000000000000000000000000000B0A7;
     address constant OUTSIDER = address(0xBAD);
 
     ERC20Mock token;
@@ -22,27 +21,21 @@ contract LedgerScriptsTest is Test {
         vm.setEnv("LEDGER_PATH", "test/fixtures/ledger.csv");
         vm.setEnv("CLAIM_TOKEN", vm.toString(address(token)));
         vm.setEnv("TREASURY", vm.toString(TREASURY));
-        vm.setEnv("BURN_VAULT", vm.toString(BURN_VAULT));
     }
 
     function _fixtureRows() internal pure returns (address[] memory accounts, uint256[] memory amounts) {
-        accounts = new address[](5);
-        amounts = new uint256[](5);
+        accounts = new address[](3);
+        amounts = new uint256[](3);
         (accounts[0], amounts[0]) = (address(0xA11CE), 1500000);
         (accounts[1], amounts[1]) = (address(0xB0B), 250000000);
-        (accounts[2], amounts[2]) = (TREASURY, 270354741425);
-        (accounts[3], amounts[3]) = (BURN_VAULT, 216283793140);
-        (accounts[4], amounts[4]) = (address(0xC0FFEE), 1);
+        (accounts[2], amounts[2]) = (address(0xC0FFEE), 1);
     }
 
-    function _deploy(
-        IERC20 claimToken,
-        address treasury,
-        address burnVault,
-        address[] memory accounts,
-        uint256[] memory amounts
-    ) internal returns (LedgerClaim claim) {
-        claim = new LedgerClaim(claimToken, treasury, burnVault, address(this));
+    function _deploy(IERC20 claimToken, address treasury, address[] memory accounts, uint256[] memory amounts)
+        internal
+        returns (LedgerClaim claim)
+    {
+        claim = new LedgerClaim(claimToken, treasury, address(this));
         claim.load(accounts, amounts);
     }
 
@@ -66,54 +59,47 @@ contract LedgerScriptsTest is Test {
             assertEq(deployed.allocation(accounts[i]), amounts[i]);
         }
         assertEq(deployed.allocation(address(0xdead)), 0);
-        assertEq(deployed.accountCount(), 5);
-        assertEq(deployed.totalAllocated(), 1500000 + 250000000 + 270354741425 + 216283793140 + 1);
+        assertEq(deployed.allocation(TREASURY), 0);
+        assertEq(deployed.treasury(), TREASURY);
+        assertEq(deployed.accountCount(), 3);
+        assertEq(deployed.totalAllocated(), 1500000 + 250000000 + 1);
         assertEq(deployed.owner(), DEFAULT_SENDER);
         assertFalse(deployed.finalized());
         _verify(deployed);
 
-        _verify(_deploy(token, TREASURY, BURN_VAULT, accounts, amounts));
+        _verify(_deploy(token, TREASURY, accounts, amounts));
 
-        _expectVerifyRevert(_deploy(token, OUTSIDER, BURN_VAULT, accounts, amounts), "treasury mismatch");
-        _expectVerifyRevert(_deploy(token, TREASURY, OUTSIDER, accounts, amounts), "burnVault mismatch");
-        _expectVerifyRevert(_deploy(new ERC20Mock(), TREASURY, BURN_VAULT, accounts, amounts), "claimToken mismatch");
+        _expectVerifyRevert(_deploy(token, OUTSIDER, accounts, amounts), "treasury mismatch");
+        _expectVerifyRevert(_deploy(new ERC20Mock(), TREASURY, accounts, amounts), "claimToken mismatch");
 
-        LedgerClaim extraRow = _deploy(token, TREASURY, BURN_VAULT, accounts, amounts);
+        LedgerClaim extraRow = _deploy(token, TREASURY, accounts, amounts);
         extraRow.load(_single(OUTSIDER), _single(1));
         _expectVerifyRevert(extraRow, "accountCount mismatch");
 
-        amounts[4] = 2;
+        amounts[2] = 2;
         _expectVerifyRevert(
-            _deploy(token, TREASURY, BURN_VAULT, accounts, amounts),
+            _deploy(token, TREASURY, accounts, amounts),
             string.concat("allocation mismatch for ", vm.toString(address(0xC0FFEE)))
         );
 
         assembly {
-            mstore(accounts, 4)
-            mstore(amounts, 4)
+            mstore(accounts, 2)
+            mstore(amounts, 2)
         }
         _expectVerifyRevert(
-            _deploy(token, TREASURY, BURN_VAULT, accounts, amounts),
+            _deploy(token, TREASURY, accounts, amounts),
             string.concat("allocation mismatch for ", vm.toString(address(0xC0FFEE)))
         );
 
-        (accounts, amounts) = _fixtureRows();
-        vm.setEnv("TREASURY", vm.toString(OUTSIDER));
-        _expectVerifyRevert(_deploy(token, OUTSIDER, BURN_VAULT, accounts, amounts), "ledger has no treasury row");
-        vm.setEnv("TREASURY", vm.toString(TREASURY));
-        vm.setEnv("BURN_VAULT", vm.toString(OUTSIDER));
-        _expectVerifyRevert(_deploy(token, TREASURY, OUTSIDER, accounts, amounts), "ledger has no burnVault row");
-        vm.setEnv("BURN_VAULT", vm.toString(BURN_VAULT));
-
         accounts = new address[](4);
         amounts = new uint256[](4);
-        (accounts[0], amounts[0]) = (TREASURY, 10);
-        (accounts[1], amounts[1]) = (BURN_VAULT, 20);
+        (accounts[0], amounts[0]) = (address(0xB0B), 10);
+        (accounts[1], amounts[1]) = (address(0xC0FFEE), 20);
         (accounts[2], amounts[2]) = (address(0xA11CE), 30);
-        (accounts[3], amounts[3]) = (address(0xB0B), 30);
+        (accounts[3], amounts[3]) = (OUTSIDER, 30);
         vm.setEnv("LEDGER_PATH", "test/fixtures/ledger-duplicate.csv");
         _expectVerifyRevert(
-            _deploy(token, TREASURY, BURN_VAULT, accounts, amounts),
+            _deploy(token, TREASURY, accounts, amounts),
             string.concat("duplicate ledger row for ", vm.toString(address(0xA11CE)))
         );
     }

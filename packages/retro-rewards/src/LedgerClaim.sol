@@ -27,7 +27,6 @@ contract LedgerClaim is Ownable2Step, Pausable, ReentrancyGuardTransient {
 
     IERC20 public immutable claimToken;
     address public immutable treasury;
-    address public immutable burnVault;
 
     mapping(address => uint256) public allocation;
     mapping(address => bool) public claimed;
@@ -46,13 +45,10 @@ contract LedgerClaim is Ownable2Step, Pausable, ReentrancyGuardTransient {
         _;
     }
 
-    constructor(IERC20 claimToken_, address treasury_, address burnVault_, address initialOwner) Ownable(initialOwner) {
-        if (address(claimToken_) == address(0) || treasury_ == address(0) || burnVault_ == address(0)) {
-            revert ZeroAddress();
-        }
+    constructor(IERC20 claimToken_, address treasury_, address initialOwner) Ownable(initialOwner) {
+        if (address(claimToken_) == address(0) || treasury_ == address(0)) revert ZeroAddress();
         claimToken = claimToken_;
         treasury = treasury_;
-        burnVault = burnVault_;
     }
 
     function load(address[] calldata accounts, uint256[] calldata amounts) external onlyOwner whenLoading {

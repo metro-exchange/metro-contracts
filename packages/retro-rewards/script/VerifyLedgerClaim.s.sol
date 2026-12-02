@@ -13,22 +13,15 @@ contract VerifyLedgerClaim is LedgerScript {
 
         require(claim.claimToken() == config.claimToken, "claimToken mismatch");
         require(claim.treasury() == config.treasury, "treasury mismatch");
-        require(claim.burnVault() == config.burnVault, "burnVault mismatch");
 
         uint256 total;
-        bool hasTreasury;
-        bool hasBurnVault;
         for (uint256 i; i < accounts.length; ++i) {
             require(
                 claim.allocation(accounts[i]) == amounts[i],
                 string.concat("allocation mismatch for ", vm.toString(accounts[i]))
             );
             total += amounts[i];
-            hasTreasury = hasTreasury || accounts[i] == config.treasury;
-            hasBurnVault = hasBurnVault || accounts[i] == config.burnVault;
         }
-        require(hasTreasury, "ledger has no treasury row");
-        require(hasBurnVault, "ledger has no burnVault row");
         require(claim.accountCount() == accounts.length, "accountCount mismatch");
         require(claim.totalAllocated() == total, "totalAllocated mismatch");
 

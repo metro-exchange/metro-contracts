@@ -15,7 +15,7 @@ contract DeployLedgerClaim is LedgerScript {
 
         vm.startBroadcast();
         (, address deployer,) = vm.readCallers();
-        claim = new LedgerClaim(config.claimToken, config.treasury, config.burnVault, deployer);
+        claim = new LedgerClaim(config.claimToken, config.treasury, deployer);
         for (uint256 start; start < accounts.length; start += BATCH_SIZE) {
             uint256 end = Math.min(start + BATCH_SIZE, accounts.length);
             (address[] memory batchAccounts, uint256[] memory batchAmounts) = _slice(accounts, amounts, start, end);

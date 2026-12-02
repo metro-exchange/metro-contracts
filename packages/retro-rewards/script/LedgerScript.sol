@@ -8,11 +8,10 @@ abstract contract LedgerScript is Script {
     struct Config {
         IERC20 claimToken;
         address treasury;
-        address burnVault;
     }
 
     function _config() internal view returns (Config memory) {
-        return Config(IERC20(vm.envAddress("CLAIM_TOKEN")), vm.envAddress("TREASURY"), vm.envAddress("BURN_VAULT"));
+        return Config(IERC20(vm.envAddress("CLAIM_TOKEN")), vm.envAddress("TREASURY"));
     }
 
     function _readLedger() internal view returns (address[] memory accounts, uint256[] memory amounts) {

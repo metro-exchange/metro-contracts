@@ -11,7 +11,8 @@ import {LedgerClaim} from "../src/LedgerClaim.sol";
 
 contract LedgerClaimTest is Test {
     address constant TREASURY = address(0x7EA5);
-    address constant BURN_VAULT = address(0xB0A7);
+    address constant CAROL = address(0xCA401);
+    address constant DAVE = address(0xDA7E);
     address constant ALICE = address(0xA11CE);
     address constant BOB = address(0xB0B);
     address constant OUTSIDER = address(0xBAD);
@@ -22,7 +23,7 @@ contract LedgerClaimTest is Test {
 
     function setUp() public {
         token = new ERC20Mock();
-        claim = new LedgerClaim(token, TREASURY, BURN_VAULT, address(this));
+        claim = new LedgerClaim(token, TREASURY, address(this));
     }
 
     function _rows() internal pure returns (address[] memory accounts, uint256[] memory amounts) {
@@ -30,8 +31,8 @@ contract LedgerClaimTest is Test {
         amounts = new uint256[](4);
         (accounts[0], amounts[0]) = (ALICE, 100);
         (accounts[1], amounts[1]) = (BOB, 200);
-        (accounts[2], amounts[2]) = (TREASURY, 300);
-        (accounts[3], amounts[3]) = (BURN_VAULT, 400);
+        (accounts[2], amounts[2]) = (CAROL, 300);
+        (accounts[3], amounts[3]) = (DAVE, 400);
     }
 
     function _one(address account) internal pure returns (address[] memory accounts) {
@@ -62,17 +63,14 @@ contract LedgerClaimTest is Test {
 
     function test_ConstructorRevertsOnZeroAddresses() public {
         vm.expectRevert(LedgerClaim.ZeroAddress.selector);
-        new LedgerClaim(IERC20(address(0)), TREASURY, BURN_VAULT, address(this));
+        new LedgerClaim(IERC20(address(0)), TREASURY, address(this));
         vm.expectRevert(LedgerClaim.ZeroAddress.selector);
-        new LedgerClaim(token, address(0), BURN_VAULT, address(this));
-        vm.expectRevert(LedgerClaim.ZeroAddress.selector);
-        new LedgerClaim(token, TREASURY, address(0), address(this));
+        new LedgerClaim(token, address(0), address(this));
     }
 
     function test_ConstructorStoresConfig() public view {
         assertEq(address(claim.claimToken()), address(token));
         assertEq(claim.treasury(), TREASURY);
-        assertEq(claim.burnVault(), BURN_VAULT);
         assertEq(claim.owner(), address(this));
     }
 
@@ -185,18 +183,6 @@ contract LedgerClaimTest is Test {
         vm.prank(OUTSIDER);
         vm.expectRevert(abi.encodeWithSelector(LedgerClaim.NoAllocation.selector, OUTSIDER));
         claim.claim();
-    }
-
-    function test_TreasuryAndBurnVaultClaimThemselves() public {
-        _finalizeFunded();
-        vm.prank(TREASURY);
-        claim.claim();
-        vm.prank(BURN_VAULT);
-        claim.claim();
-        assertEq(token.balanceOf(TREASURY), 300);
-        assertEq(token.balanceOf(BURN_VAULT), 400);
-        assertEq(claim.allocation(TREASURY), 300);
-        assertEq(claim.allocation(BURN_VAULT), 400);
     }
 
     function test_DistributePaysEachAccountToItself() public {
