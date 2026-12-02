@@ -4,7 +4,7 @@
 
 ## Contract
 
-Constructor: `LedgerClaim(claimToken, treasury, initialOwner)`. `claimToken` and `treasury` are immutable and public. `treasury` is stored for reference only: the contract never pays it or reads it, and it has no ledger row. The ledger holds staker rows only; the treasury and buyback-and-burn shares of the window revenue are handled outside this contract.
+Constructor: `LedgerClaim(claimToken, treasury, initialOwner)`. `claimToken` and `treasury` are immutable and public. `treasury` is stored for reference only: the contract never pays it or reads it, and it has no ledger row.
 
 Lifecycle:
 
@@ -30,7 +30,7 @@ address,amount
 - The header line `address,amount` is required.
 - Amounts are integers in the token's smallest unit (micro-USDC for USDC).
 - One row per address. If an address is owed from several sources, the file carries one row with the summed amount. Both scripts reject a file that lists the same address in two rows with amount > 0.
-- The file carries staker rows only. There are no treasury or burn rows.
+- Each row has exactly two cells. Both scripts reject a row with a missing or extra column.
 - Rows with amount `0` are skipped by both scripts.
 
 Files:
@@ -41,13 +41,13 @@ Files:
 
 ## Scripts
 
-Both scripts read the same inputs (see `.env.example`):
+The scripts read these inputs (see `.env.example`):
 
 | Variable | Used by | Meaning |
 |---|---|---|
 | `CLAIM_TOKEN` | deploy, verify | Token paid out |
 | `TREASURY` | deploy, verify | Treasury address stored on the contract for reference |
-| `LEDGER_PATH` | deploy, verify | Ledger file, default `ledger/ledger.csv` |
+| `LEDGER_PATH` | deploy, verify | Ledger file, default `ledger/ledger.csv`. Must be under `ledger/` or `test/fixtures/`; `foundry.toml` grants read access to those two directories only |
 | `LEDGER_CLAIM` | verify | Deployed `LedgerClaim` |
 
 - `script/DeployLedgerClaim.s.sol` deploys `LedgerClaim` with the broadcasting account as owner and loads every non-zero row in batches of 200 (about 5M gas per batch). It does not transfer ownership, fund or finalize.
@@ -56,7 +56,7 @@ Both scripts read the same inputs (see `.env.example`):
 ## Production run (Ethereum, USDC)
 
 1. Commit the production `ledger/ledger.csv`.
-2. `cp .env.example .env` and set `CLAIM_TOKEN` (USDC `0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48`), and `TREASURY`.
+2. `cp .env.example .env` and set `CLAIM_TOKEN` (USDC `0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48`) and `TREASURY`.
 3. Deploy and load from the deployer EOA:
    ```bash
    forge script script/DeployLedgerClaim.s.sol --rpc-url ethereum --account <deployer> --broadcast --slow --verify

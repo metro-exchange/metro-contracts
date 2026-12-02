@@ -24,6 +24,7 @@ abstract contract LedgerScript is Script {
         for (uint256 i = 1; i < lines.length; ++i) {
             if (bytes(lines[i]).length == 0) continue;
             string[] memory cells = vm.split(lines[i], ",");
+            require(cells.length == 2, string.concat("malformed ledger row: ", lines[i]));
             uint256 amount = vm.parseUint(cells[1]);
             if (amount == 0) continue;
             address account = vm.parseAddress(cells[0]);

@@ -11,10 +11,10 @@ import {LedgerClaim} from "../src/LedgerClaim.sol";
 
 contract LedgerClaimTest is Test {
     address constant TREASURY = address(0x7EA5);
-    address constant CAROL = address(0xCA401);
-    address constant DAVE = address(0xDA7E);
     address constant ALICE = address(0xA11CE);
     address constant BOB = address(0xB0B);
+    address constant CAROL = address(0xCA401);
+    address constant DAVE = address(0xDA7E);
     address constant OUTSIDER = address(0xBAD);
     uint256 constant TOTAL = 1000;
 

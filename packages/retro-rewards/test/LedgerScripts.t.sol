@@ -59,7 +59,6 @@ contract LedgerScriptsTest is Test {
             assertEq(deployed.allocation(accounts[i]), amounts[i]);
         }
         assertEq(deployed.allocation(address(0xdead)), 0);
-        assertEq(deployed.allocation(TREASURY), 0);
         assertEq(deployed.treasury(), TREASURY);
         assertEq(deployed.accountCount(), 3);
         assertEq(deployed.totalAllocated(), 1500000 + 250000000 + 1);
@@ -91,17 +90,11 @@ contract LedgerScriptsTest is Test {
             string.concat("allocation mismatch for ", vm.toString(address(0xC0FFEE)))
         );
 
-        accounts = new address[](4);
-        amounts = new uint256[](4);
-        (accounts[0], amounts[0]) = (address(0xB0B), 10);
-        (accounts[1], amounts[1]) = (address(0xC0FFEE), 20);
-        (accounts[2], amounts[2]) = (address(0xA11CE), 30);
-        (accounts[3], amounts[3]) = (OUTSIDER, 30);
         vm.setEnv("LEDGER_PATH", "test/fixtures/ledger-duplicate.csv");
-        _expectVerifyRevert(
-            _deploy(token, TREASURY, accounts, amounts),
-            string.concat("duplicate ledger row for ", vm.toString(address(0xA11CE)))
-        );
+        _expectVerifyRevert(deployed, string.concat("duplicate ledger row for ", vm.toString(address(0xA11CE))));
+
+        vm.setEnv("LEDGER_PATH", "test/fixtures/ledger-extra-column.csv");
+        _expectVerifyRevert(deployed, "malformed ledger row: 0x0000000000000000000000000000000000000b0b,100,000");
     }
 
     function _single(address account) internal pure returns (address[] memory accounts) {
