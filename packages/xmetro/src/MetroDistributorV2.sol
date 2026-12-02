@@ -38,7 +38,7 @@ contract MetroDistributorV2 is MetroDistributorBase {
         return (treasuryBps, buybackBps);
     }
 
-    function _routeMarketSupport(uint256 amount, uint256) internal pure override returns (uint256) {
+    function _allocateMarketSupport(uint256 amount, uint256) internal pure override returns (uint256) {
         return amount;
     }
 

@@ -5,17 +5,9 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {MetroDistributorBase} from "../../../src/MetroDistributorBase.sol";
 import {MetroDistributorV1} from "../../../src/MetroDistributorV1.sol";
 import {MetroDistributorV2} from "../../../src/MetroDistributorV2.sol";
+import {IOneInchAggregationRouterV6, SwapExecutor} from "@metro/swap/src/SwapExecutor.sol";
+import {SwapData} from "@metro/swap/test/SwapData.sol";
 import {MainnetForkBase} from "./MainnetForkBase.sol";
-
-struct OneInchSwapDescription {
-    address srcToken;
-    address dstToken;
-    address srcReceiver;
-    address dstReceiver;
-    uint256 amount;
-    uint256 minReturnAmount;
-    uint256 flags;
-}
 
 contract WbtcAsMetroXMetro {
     IERC20 public immutable rewardToken;
@@ -57,20 +49,26 @@ contract DistributorBuybackMainnetTest is MainnetForkBase {
     }
 
     function _minReturn() private view returns (uint256) {
-        bytes memory route = _wbtcRoute();
-        bytes memory args = new bytes(route.length - 4);
-        for (uint256 i; i < args.length; ++i) {
-            args[i] = route[i + 4];
-        }
-        (, OneInchSwapDescription memory desc,) = abi.decode(args, (address, OneInchSwapDescription, bytes));
+        (, IOneInchAggregationRouterV6.SwapDescription memory desc,) = abi.decode(
+            this.withoutSelector(_wbtcRoute()), (address, IOneInchAggregationRouterV6.SwapDescription, bytes)
+        );
         return desc.minReturnAmount;
     }
 
     function _swapData() private view returns (bytes memory) {
-        return abi.encode(keccak256("XMETRO_SWAP_V2"), uint8(2), AMOUNT_IN, _wbtcRoute());
+        return SwapData.oneInch(_wbtcRoute(), AMOUNT_IN);
     }
 
-    function _activate(MetroDistributorBase distributor) private {
+    function withoutSelector(bytes calldata call) external pure returns (bytes memory) {
+        return call[4:];
+    }
+
+    function _deploy(string memory artifact, bytes memory constructorArgs)
+        private
+        returns (MetroDistributorBase distributor)
+    {
+        deployCodeTo(artifact, constructorArgs, RECEIVER);
+        distributor = MetroDistributorBase(RECEIVER);
         distributor.setRouters(V2_ROUTER, ONEINCH_ROUTER);
         distributor.setOperator(operator, true);
         vm.prank(USDC_HOLDER);
@@ -79,24 +77,18 @@ contract DistributorBuybackMainnetTest is MainnetForkBase {
         distributor.distribute(0);
     }
 
-    function _deployV1() private returns (MetroDistributorBase distributor) {
-        deployCodeTo(
+    function _deployV1() private returns (MetroDistributorBase) {
+        return _deploy(
             "MetroDistributorV1.sol:MetroDistributorV1",
-            abi.encode(address(xMetroStub), treasury, polVault, address(this)),
-            RECEIVER
+            abi.encode(address(xMetroStub), treasury, polVault, address(this))
         );
-        distributor = MetroDistributorBase(RECEIVER);
-        _activate(distributor);
     }
 
-    function _deployV2() private returns (MetroDistributorBase distributor) {
-        deployCodeTo(
-            "MetroDistributorV2.sol:MetroDistributorV2",
-            abi.encode(address(xMetroStub), treasury, address(this)),
-            RECEIVER
-        );
-        distributor = MetroDistributorBase(RECEIVER);
-        _activate(distributor);
+    function _deployV2() private returns (MetroDistributorBase) {
+        return
+            _deploy(
+                "MetroDistributorV2.sol:MetroDistributorV2", abi.encode(address(xMetroStub), treasury, address(this))
+            );
     }
 
     function _buybackThroughOneInch(MetroDistributorBase distributor, address recipient) private {
@@ -135,7 +127,7 @@ contract DistributorBuybackMainnetTest is MainnetForkBase {
         bytes memory swapData = _swapData();
         uint256 minReturn = _minReturn();
         vm.prank(operator);
-        vm.expectRevert(MetroDistributorBase.InvalidSwapRequest.selector);
+        vm.expectRevert(SwapExecutor.InvalidSwapRequest.selector);
         distributor.buyback(AMOUNT_IN, minReturn + 1, block.timestamp + 300, swapData);
         assertEq(distributor.pendingBuyback(), AMOUNT_IN);
         assertEq(IERC20(USDC).balanceOf(RECEIVER), AMOUNT_IN);

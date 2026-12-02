@@ -203,8 +203,6 @@ contract MetroDistributorV1Test is MetroDistributorFixture {
         emit MetroDistributorV1.PolVaultFunded(polVault, 135e6);
         vm.expectEmit(false, false, false, true, address(distributor));
         emit MetroDistributorV1.PolBuybackAllocated(90e6);
-        vm.expectEmit(false, false, false, true, address(distributor));
-        emit MetroDistributorV1.PolLiquidityAllocated(135e6);
         vm.expectEmit(true, false, false, true, address(distributor));
         emit MetroDistributorBase.RewardsDistributed(operator, 450e6, uint64(block.timestamp));
         vm.expectEmit(true, false, false, true, address(distributor));
@@ -228,8 +226,6 @@ contract MetroDistributorV1Test is MetroDistributorFixture {
         emit MetroDistributorV1.PolVaultFunded(polVault, 1);
         vm.expectEmit(false, false, false, true, address(distributor));
         emit MetroDistributorV1.PolBuybackAllocated(1);
-        vm.expectEmit(false, false, false, true, address(distributor));
-        emit MetroDistributorV1.PolLiquidityAllocated(1);
         _distribute(0);
     }
 

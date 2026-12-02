@@ -723,19 +723,6 @@
   },
   {
     "type": "event",
-    "name": "PolLiquidityAllocated",
-    "inputs": [
-      {
-        "name": "amount",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
     "name": "PolVaultFunded",
     "inputs": [
       {
@@ -804,13 +791,13 @@
       {
         "name": "routerV2",
         "type": "address",
-        "indexed": false,
+        "indexed": true,
         "internalType": "address"
       },
       {
         "name": "oneInchRouter",
         "type": "address",
-        "indexed": false,
+        "indexed": true,
         "internalType": "address"
       }
     ],

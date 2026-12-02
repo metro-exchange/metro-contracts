@@ -80,7 +80,7 @@ buyback(uint256 amountIn, uint256 minMetroOut, uint256 deadline, bytes swapData)
 ```
 
 - `amountIn` must be nonzero and at most `pendingBuyback()`; a backlog can be bought in several smaller calls. `minMetroOut` must be nonzero and `deadline` must be later than the block timestamp.
-- `swapData = abi.encode(bytes32 keccak256("XMETRO_SWAP_V2"), uint8 dexType, uint256 maxIn, bytes routeData)`, the Adapter's swap envelope; `maxIn` must be nonzero and at least `amountIn`.
+- `swapData = abi.encode(bytes32 keccak256("XMETRO_SWAP_V2"), uint8 dexType, uint256 maxIn, bytes routeData)`, the Adapter's swap envelope; `maxIn` must be at least `amountIn`. The distributor decodes, validates and executes it through the `SwapExecutor` library in `packages/swap`, which declares the swap errors named below.
 - `dexType = 0`: `routeData = abi.encode(address[] path)` for `routerV2`, starting with the reward USDC and ending with METRO. dex-v3 `encodeUniswapV2SwapData({ path, maxRewardIn: amountIn })` produces this.
 - `dexType = 2`: `routeData` is 1inch v6 `swap` calldata (selector `0x07ed2379`) with `srcToken` USDC, `dstToken` METRO, `dstReceiver` the distributor, `amount == amountIn`, `minReturnAmount >= minMetroOut`, no `flags & 7`, and an executor and `srcReceiver` that have code.
 - Any other `dexType` (including `1`, V3) reverts with `InvalidSwapRequest`; an unset router reverts with `RouterNotSet`.
@@ -89,7 +89,7 @@ buyback(uint256 amountIn, uint256 minMetroOut, uint256 deadline, bytes swapData)
 
 A failed or unavailable swap never blocks `distribute`; the set-aside USDC keeps accruing. `rescueTokens` on the reward USDC lowers `pendingBuyback` to the remaining balance, which is also the owner's way to withdraw set-aside USDC.
 
-Events per `distribute`, in order: `ForwarderPulled(forwarder,amount)`, `CommissionToppedUp(vault,amount)` or `CommissionSkipped(vault,reason)`, `TreasuryPaid(treasury,amount)`, then in V1 `PolVaultFunded(polVault,liquidityAmount)`, `PolBuybackAllocated(buybackAmount)`, `PolLiquidityAllocated(liquidityAmount)`, then `RewardsDistributed(caller,amount,timestamp)` and always `Distributed(caller,grossAmount,commissionAmount,stakerAmount,treasuryAmount,marketSupportAmount,timestamp)`. `marketSupportAmount` is the whole market-support bucket: liquidity plus buyback in V1, the buyback share in V2. `BuybackExecuted` is emitted only by `buyback`, in its own transaction.
+Events per `distribute`, in order: `ForwarderPulled(forwarder,amount)`, `CommissionToppedUp(vault,amount)` or `CommissionSkipped(vault,reason)`, `TreasuryPaid(treasury,amount)`, then in V1 `PolVaultFunded(polVault,liquidityAmount)`, `PolBuybackAllocated(buybackAmount)`, then `RewardsDistributed(caller,amount,timestamp)` and always `Distributed(caller,grossAmount,commissionAmount,stakerAmount,treasuryAmount,marketSupportAmount,timestamp)`. `marketSupportAmount` is the whole market-support bucket: liquidity plus buyback in V1, the buyback share in V2. `BuybackExecuted` is emitted only by `buyback`, in its own transaction.
 
 `ForwarderPulled.amount` is the USDC the distributor received during its own `tryForward()` call. `tryForward()` is permissionless on the forwarder, so USDC forwarded by another caller arrives without this event; indexers should take run totals from `Distributed.grossAmount`. If the forwarder's `recipient` is not the distributor, nothing is received and no `ForwarderPulled` is emitted.
 

@@ -155,7 +155,8 @@ deploy_fixtures() {
 
 build_trees() {
   log "copying packages and applying staging/timers.patch"
-  mkdir -p "$WORK/xmetro" "$WORK/commission"
+  mkdir -p "$WORK/xmetro" "$WORK/commission" "$WORK/swap"
+  cp -R "$ROOT/packages/swap/src" "$WORK/swap/"
   for p in src script foundry.toml remappings.txt foundry.lock; do cp -R "$ROOT/packages/xmetro/$p" "$WORK/xmetro/"; done
   ln -s "$ROOT/packages/xmetro/lib" "$WORK/xmetro/lib"
   (cd "$WORK/xmetro" && git apply "$STAGING/timers.patch")
@@ -240,7 +241,7 @@ deploy_system() {
   log "packages/xmetro script/DeployMetroDistributor.s.sol"
   (cd "$WORK/xmetro" && DISTRIBUTOR_VERSION=1 DISTRIBUTOR_OWNER="$OWNER" DISTRIBUTOR_XMETRO="$xmetro" \
     DISTRIBUTOR_COMMISSION_VAULT="$vault" DISTRIBUTOR_FORWARDER="$ZERO" DISTRIBUTOR_OPERATORS="$STAGING_OPERATOR" \
-    DISTRIBUTOR_ROUTER_V2="$router_v2" DISTRIBUTOR_ONEINCH_ROUTER="$(cfg .external.oneInchRouter)" \
+    DISTRIBUTOR_ROUTER_V2="$router_v2" DISTRIBUTOR_ONEINCH_ROUTER="$ONEINCH_ROUTER" \
     FOUNDRY_PROFILE=deploy forge script script/DeployMetroDistributor.s.sol:DeployMetroDistributor \
     --rpc-url "$RPC_URL" --broadcast --slow "${SCRIPT_SIGNER[@]}") \
     >>"$FORGE_LOG" 2>&1 || fail_log DeployMetroDistributor.s.sol
@@ -289,7 +290,7 @@ deploy_system() {
   expect "MetroDistributorV1.commissionVault" "$(call "$distributor" "commissionVault()(address)")" "$vault"
   expect "MetroDistributorV1.forwarder" "$(call "$distributor" "forwarder()(address)")" "$forwarder"
   expect "MetroDistributorV1.routerV2" "$(call "$distributor" "routerV2()(address)")" "$router_v2"
-  expect "MetroDistributorV1.oneInchRouter" "$(call "$distributor" "oneInchRouter()(address)")" "$(cfg .external.oneInchRouter)"
+  expect "MetroDistributorV1.oneInchRouter" "$(call "$distributor" "oneInchRouter()(address)")" "$ONEINCH_ROUTER"
   expect "RateLimitedForwarder.recipient" "$(call "$forwarder" "recipient()(address)")" "$distributor"
   expect "RateLimitedForwarder.paused after unpause" "$(call "$forwarder" "paused()(bool)")" false
   expect "METRO.isMinter(owner)" "$(call "$metro" "isMinter(address)(bool)" "$OWNER")" false

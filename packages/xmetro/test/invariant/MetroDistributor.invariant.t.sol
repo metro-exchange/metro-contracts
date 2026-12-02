@@ -13,9 +13,10 @@ import {MetroDistributorV2} from "../../src/MetroDistributorV2.sol";
 import {ERC20Mintable} from "../mocks/ERC20Mintable.sol";
 import {MockCommissionVault} from "../mocks/MockCommissionVault.sol";
 import {MetroDistributorFixture} from "../mocks/MetroDistributorFixture.sol";
-import {MockOneInchExecutor, MockOneInchRouter} from "../mocks/MockOneInchRouter.sol";
+import {MockOneInchExecutor, MockOneInchRouter} from "@metro/swap/test/mocks/MockOneInchRouter.sol";
 import {MockRateLimitedForwarder} from "../mocks/MockRateLimitedForwarder.sol";
-import {MockUniswapV2Router} from "../mocks/MockUniswapV2Router.sol";
+import {MockUniswapV2Router} from "@metro/swap/test/mocks/MockUniswapV2Router.sol";
+import {SwapData} from "@metro/swap/test/SwapData.sol";
 
 contract MetroDistributorInvariantTest is StdInvariant, MetroDistributorFixture {
     address internal constant DEAD = 0x000000000000000000000000000000000000dEaD;
@@ -120,8 +121,6 @@ contract MetroDistributorInvariantTest is StdInvariant, MetroDistributorFixture 
 }
 
 contract MetroDistributorHandler is Test {
-    bytes32 internal constant DOMAIN = keccak256("XMETRO_SWAP_V2");
-
     MetroDistributorV1 internal immutable v1;
     MetroDistributorV2 internal immutable v2;
     ERC20Mintable internal immutable usdc;
@@ -199,12 +198,7 @@ contract MetroDistributorHandler is Test {
         if (pending == 0) return;
         uint256 amount = bound(uint256(amountSeed), 1, pending);
         metro.mint(address(uniswapRouter), amount * uniswapRouter.outPerIn());
-        address[] memory path = new address[](2);
-        path[0] = address(usdc);
-        path[1] = address(metro);
-        metroBoughtV1 += v1.buyback(
-            amount, 1, block.timestamp + 1, abi.encode(DOMAIN, uint8(0), amount, abi.encode(path))
-        );
+        metroBoughtV1 += v1.buyback(amount, 1, block.timestamp + 1, SwapData.v2(address(usdc), address(metro), amount));
     }
 
     function buybackV2(uint96 amountSeed) external {
@@ -222,6 +216,6 @@ contract MetroDistributorHandler is Test {
             flags: 0
         });
         bytes memory route = abi.encodeCall(MockOneInchRouter.swap, (executor, desc, hex"01"));
-        metroBoughtV2 += v2.buyback(amount, 1, block.timestamp + 1, abi.encode(DOMAIN, uint8(2), amount, route));
+        metroBoughtV2 += v2.buyback(amount, 1, block.timestamp + 1, SwapData.oneInch(route, amount));
     }
 }

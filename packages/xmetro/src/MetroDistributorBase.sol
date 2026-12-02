@@ -9,7 +9,7 @@ import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step.sol";
 import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
 
-import {IOneInchAggregationRouterV6, IUniswapV2Router02} from "./XMetroDeFiAdapter.sol";
+import {SwapExecutor} from "@metro/swap/src/SwapExecutor.sol";
 
 interface IxMETRO {
     function depositRewards(uint256 amount) external;
@@ -47,19 +47,11 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
     error ForwarderTokenMismatch();
     error InvalidRecipient();
     error BuybackExceedsPending();
-    error InvalidSwapRequest();
-    error RouterNotSet();
     error RouterNotContract();
-    error SwapAccountingMismatch();
-    error SlippageExceeded();
 
     using SafeERC20 for IERC20;
 
     uint256 internal constant BPS_DENOMINATOR = 10_000;
-    uint8 private constant DEX_V2 = 0;
-    uint8 private constant DEX_ONEINCH = 2;
-    bytes32 private constant SWAP_DATA_DOMAIN = keccak256("XMETRO_SWAP_V2");
-    uint256 private constant ONEINCH_FORBIDDEN_FLAGS = 7;
 
     IxMETRO public immutable xMETRO;
     IERC20 public immutable rewardToken;
@@ -80,7 +72,7 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
     event MaxCommissionSplitBpsUpdated(uint16 oldBps, uint16 newBps);
     event ForwarderUpdated(address indexed oldForwarder, address indexed newForwarder);
     event TreasuryUpdated(address indexed oldTreasury, address indexed newTreasury);
-    event RoutersUpdated(address routerV2, address oneInchRouter);
+    event RoutersUpdated(address indexed routerV2, address indexed oneInchRouter);
     event TokensRescued(address indexed token, address indexed to, uint256 amount);
     event ForwarderPulled(address indexed forwarder, uint256 amount);
     event CommissionToppedUp(address indexed vault, uint256 amount);
@@ -199,7 +191,7 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
             emit TreasuryPaid(recipient, treasuryAmount);
         }
 
-        if (marketSupportAmount != 0) pendingBuyback += _routeMarketSupport(marketSupportAmount, remainder);
+        if (marketSupportAmount != 0) pendingBuyback += _allocateMarketSupport(marketSupportAmount, remainder);
 
         uint64 timestamp = uint64(block.timestamp);
         if (stakerAmount != 0) {
@@ -222,10 +214,16 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
     {
         require(amountIn != 0, ZeroAmount());
         require(amountIn <= pendingBuyback, BuybackExceedsPending());
-        require(minMetroOut != 0 && deadline > block.timestamp, InvalidSwapRequest());
         pendingBuyback -= amountIn;
 
-        metroOut = _swapToMetro(amountIn, minMetroOut, deadline, swapData);
+        metroOut = SwapExecutor.swapExactIn(
+            SwapExecutor.Request({
+                tokenIn: rewardToken, tokenOut: metro, amountIn: amountIn, minAmountOut: minMetroOut, deadline: deadline
+            }),
+            routerV2,
+            oneInchRouter,
+            swapData
+        );
         address recipient = _buybackRecipient();
         metro.safeTransfer(recipient, metroOut);
         emit BuybackExecuted(recipient, amountIn, metroOut);
@@ -233,76 +231,9 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
 
     function _bucketBps() internal view virtual returns (uint256 treasuryBps, uint256 marketSupportBps);
 
-    function _routeMarketSupport(uint256 amount, uint256 remainder) internal virtual returns (uint256 buybackAmount);
+    function _allocateMarketSupport(uint256 amount, uint256 remainder) internal virtual returns (uint256 buybackAmount);
 
     function _buybackRecipient() internal view virtual returns (address);
-
-    function _swapToMetro(uint256 amountIn, uint256 minMetroOut, uint256 deadline, bytes calldata swapData)
-        private
-        returns (uint256 metroOut)
-    {
-        (bytes32 domain, uint8 dexType, uint256 maxIn, bytes memory routeData) =
-            abi.decode(swapData, (bytes32, uint8, uint256, bytes));
-        require(domain == SWAP_DATA_DOMAIN && amountIn <= maxIn, InvalidSwapRequest());
-        address router;
-        if (dexType == DEX_V2) router = routerV2;
-        else if (dexType == DEX_ONEINCH) router = oneInchRouter;
-        else revert InvalidSwapRequest();
-        require(router != address(0), RouterNotSet());
-
-        uint256 usdcBefore = rewardToken.balanceOf(address(this));
-        uint256 metroBefore = metro.balanceOf(address(this));
-        rewardToken.forceApprove(router, amountIn);
-        uint256 reported = dexType == DEX_V2
-            ? _swapV2(router, amountIn, minMetroOut, deadline, routeData)
-            : _swapOneInch(router, amountIn, minMetroOut, routeData);
-        rewardToken.forceApprove(router, 0);
-
-        metroOut = metro.balanceOf(address(this)) - metroBefore;
-        require(
-            usdcBefore - rewardToken.balanceOf(address(this)) == amountIn && reported == metroOut,
-            SwapAccountingMismatch()
-        );
-        require(metroOut >= minMetroOut, SlippageExceeded());
-    }
-
-    function _swapV2(address router, uint256 amountIn, uint256 minMetroOut, uint256 deadline, bytes memory routeData)
-        private
-        returns (uint256)
-    {
-        address[] memory path = abi.decode(routeData, (address[]));
-        require(
-            path.length >= 2 && path[0] == address(rewardToken) && path[path.length - 1] == address(metro),
-            InvalidSwapRequest()
-        );
-        uint256[] memory amounts =
-            IUniswapV2Router02(router).swapExactTokensForTokens(amountIn, minMetroOut, path, address(this), deadline);
-        return amounts[amounts.length - 1];
-    }
-
-    function _swapOneInch(address router, uint256 amountIn, uint256 minMetroOut, bytes memory routeData)
-        private
-        returns (uint256 returnAmount)
-    {
-        require(bytes4(routeData) == IOneInchAggregationRouterV6.swap.selector, InvalidSwapRequest());
-        (address executor, IOneInchAggregationRouterV6.SwapDescription memory desc, bytes memory executorData) =
-            abi.decode(_withoutSelector(routeData), (address, IOneInchAggregationRouterV6.SwapDescription, bytes));
-        require(
-            executor.code.length != 0 && desc.srcReceiver.code.length != 0 && executorData.length != 0
-                && desc.srcToken == rewardToken && desc.dstToken == metro && desc.dstReceiver == address(this)
-                && desc.amount == amountIn && desc.minReturnAmount >= minMetroOut
-                && desc.flags & ONEINCH_FORBIDDEN_FLAGS == 0,
-            InvalidSwapRequest()
-        );
-        (returnAmount,) = IOneInchAggregationRouterV6(router).swap(executor, desc, executorData);
-    }
-
-    function _withoutSelector(bytes memory data) private pure returns (bytes memory args) {
-        args = new bytes(data.length - 4);
-        assembly ("memory-safe") {
-            mcopy(add(args, 32), add(data, 36), mload(args))
-        }
-    }
 
     function _topUpCommission(uint256 grossAmount) private returns (uint256 commissionAmount) {
         uint16 splitBps = maxCommissionSplitBps;

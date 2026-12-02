@@ -14,7 +14,7 @@ import {IXMetroDeFiAdapter} from "../../src/interfaces/IXMetroDeFiAdapter.sol";
 import {ERC20Mintable} from "../mocks/ERC20Mintable.sol";
 import {MockSyrupUSDC} from "../mocks/MockSyrupUSDC.sol";
 import {MockCommissionVault} from "../mocks/MockCommissionVault.sol";
-import {MockOneInchExecutor, MockOneInchRouter} from "../mocks/MockOneInchRouter.sol";
+import {MockOneInchExecutor, MockOneInchRouter} from "@metro/swap/test/mocks/MockOneInchRouter.sol";
 import {
     MockAaveV3Pool,
     MockAaveV4Spoke,

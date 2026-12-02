@@ -12,7 +12,7 @@ import {ERC20Mintable} from "../mocks/ERC20Mintable.sol";
 import {MockCommissionVault} from "../mocks/MockCommissionVault.sol";
 import {MetroDistributorFixture} from "../mocks/MetroDistributorFixture.sol";
 import {MockRateLimitedForwarder} from "../mocks/MockRateLimitedForwarder.sol";
-import {MockUniswapV2Router} from "../mocks/MockUniswapV2Router.sol";
+import {MockUniswapV2Router} from "@metro/swap/test/mocks/MockUniswapV2Router.sol";
 
 contract DeployMetroDistributorTest is MetroDistributorFixture {
     using stdJson for string;

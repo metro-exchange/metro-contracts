@@ -8,7 +8,8 @@ import {MetroDistributorV2} from "../../src/MetroDistributorV2.sol";
 import {xMETRO} from "../../src/xMETRO.sol";
 import {MetroDistributorFixture} from "../mocks/MetroDistributorFixture.sol";
 import {MockCommissionVault} from "../mocks/MockCommissionVault.sol";
-import {MockUniswapV2Router} from "../mocks/MockUniswapV2Router.sol";
+import {MockUniswapV2Router} from "@metro/swap/test/mocks/MockUniswapV2Router.sol";
+import {SwapData} from "@metro/swap/test/SwapData.sol";
 
 contract MetroDistributorV2Test is MetroDistributorFixture {
     address internal constant DEAD = 0x000000000000000000000000000000000000dEaD;
@@ -98,13 +99,8 @@ contract MetroDistributorV2Test is MetroDistributorFixture {
         distributor.distribute(0);
         assertEq(distributor.pendingBuyback(), 20e6);
 
-        address[] memory path = new address[](2);
-        path[0] = address(usdc);
-        path[1] = address(metro);
         vm.prank(operator);
-        distributor.buyback(
-            20e6, 1, block.timestamp + 1, abi.encode(keccak256("XMETRO_SWAP_V2"), uint8(0), 20e6, abi.encode(path))
-        );
+        distributor.buyback(20e6, 1, block.timestamp + 1, SwapData.v2(address(usdc), address(metro), 20e6));
         assertEq(metro.balanceOf(DEAD), 20 ether);
         assertEq(distributor.pendingBuyback(), 0);
     }
