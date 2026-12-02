@@ -4,6 +4,7 @@
 #   staging/script/deploy.sh system             rehearse a system redeploy on a local fork of Base
 #   staging/script/deploy.sh system --live      redeploy the system on Base and update deployments/staging.json
 #   staging/script/deploy.sh fixtures [--live]  same for the fixtures (test tokens, mocks, test vaults, faucet, pools)
+#   staging/script/deploy.sh uthor [--live]     same for the uTHOR test vault alone, with a new faucet that takes over the old one's stock
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -19,8 +20,8 @@ cfg() { jq -er "$1" "$CONFIG"; }
 
 TARGET="${1:-}"
 MODE="fork"
-[[ "$TARGET" == system || "$TARGET" == fixtures ]] || die "usage: $0 <system|fixtures> [--live]"
-if [[ $# -eq 2 && "$2" == --live ]]; then MODE="live"; elif [[ $# -ne 1 ]]; then die "usage: $0 <system|fixtures> [--live]"; fi
+[[ "$TARGET" == system || "$TARGET" == fixtures || "$TARGET" == uthor ]] || die "usage: $0 <system|fixtures|uthor> [--live]"
+if [[ $# -eq 2 && "$2" == --live ]]; then MODE="live"; elif [[ $# -ne 1 ]]; then die "usage: $0 <system|fixtures|uthor> [--live]"; fi
 
 for bin in forge cast anvil jq git; do command -v "$bin" >/dev/null || die "$bin is not installed"; done
 [[ -d "$ROOT/packages/xmetro/lib/openzeppelin-contracts" && -d "$ROOT/packages/commission/lib/openzeppelin-contracts" ]] \
@@ -104,13 +105,17 @@ save_run() {
   log "run record saved to ${dir#"$ROOT/"}"
 }
 
+save_rehearsal() {
+  mkdir -p "$STAGING/output"
+  jq . <<<"$2" >"$STAGING/output/$1-rehearsal.json"
+  log "rehearsal passed; result in staging/output/$1-rehearsal.json (deployments/staging.json unchanged)"
+}
+
 publish() {
   local section="$1" value="$2"
   shift 2
   if [[ "$MODE" == fork ]]; then
-    mkdir -p "$STAGING/output"
-    jq . <<<"$value" >"$STAGING/output/$section-rehearsal.json"
-    log "rehearsal passed; result in staging/output/$section-rehearsal.json (deployments/staging.json unchanged)"
+    save_rehearsal "$section" "$value"
     return
   fi
   local label
@@ -124,6 +129,25 @@ publish() {
   mv "$WORK/staging.json" "$CONFIG"
   save_run "$@"
   log "deployments/staging.json updated; the previous $section is under retired.$label"
+}
+
+# Replaces some fixtures, given as {"<path under fixtures>": value}, and moves their old addresses to retired.<name>-<date>.
+publish_fixtures() {
+  local name="$1" parts="$2"
+  shift 2
+  if [[ "$MODE" == fork ]]; then
+    save_rehearsal "$name" "$parts"
+    return
+  fi
+  local label
+  label="$name-$(date -u +%Y-%m-%d)"
+  jq --arg label "$label" --argjson parts "$parts" '
+    .fixtures as $old
+    | .retired[$label] = ([$parts | keys_unsorted[] | . as $path | {key: $path, value: ($old | getpath($path | split(".")) | .address)}] | from_entries)
+    | reduce ($parts | to_entries[]) as $part (.; .fixtures |= setpath($part.key | split("."); $part.value))' "$CONFIG" >"$WORK/staging.json"
+  mv "$WORK/staging.json" "$CONFIG"
+  save_run "$@"
+  log "deployments/staging.json updated; the replaced fixtures are under retired.$label"
 }
 
 deploy_fixtures() {
@@ -151,6 +175,40 @@ deploy_fixtures() {
       pools: (to_entries | map(select(.key | endswith("/USDC"))) | map({key, value: {address: .value}}) | from_entries)
     }' "$out")"
   publish fixtures "$fixtures" "$run"
+}
+
+deploy_uthor() {
+  local old_vault old_faucet
+  old_vault="$(cfg .fixtures.thorVaults.uTHOR.address)"
+  old_faucet="$(cfg .fixtures.TestTokenFaucet.address)"
+  expect "old TestTokenFaucet.uThor" "$(call "$old_faucet" "uThor()(address)")" "$old_vault"
+  log "staging/script/RedeployUThor.s.sol"
+  (cd "$STAGING" && STAGING_OWNER="$OWNER" OLD_FAUCET="$old_faucet" \
+    forge script script/RedeployUThor.s.sol:RedeployUThor --rpc-url "$RPC_URL" --broadcast --slow "${SCRIPT_SIGNER[@]}") \
+    >>"$FORGE_LOG" 2>&1 || fail_log RedeployUThor
+  local out="$STAGING/output/uthor.json" run="$STAGING/broadcast/RedeployUThor.s.sol/$CHAIN_ID/run-latest.json"
+  local vault faucet pair getter token
+  vault="$(jq -er .uTHOR "$out")"
+  faucet="$(jq -er .TestTokenFaucet "$out")"
+
+  log "verifying the new uTHOR and faucet"
+  expect "uTHOR.asset" "$(call "$vault" "asset()(address)")" "$(cfg .fixtures.tokens.TestTHOR.address)"
+  expect "uTHOR.rewardToken" "$(call "$vault" "rewardToken()(address)")" "$(cfg .fixtures.tokens.TestUSDC.address)"
+  expect "TestTokenFaucet.owner" "$(call "$faucet" "owner()(address)")" "$OWNER"
+  expect "TestTokenFaucet.uThor" "$(call "$faucet" "uThor()(address)")" "$vault"
+  expect "TestTokenFaucet.vThor" "$(call "$faucet" "vThor()(address)")" "$(cfg .fixtures.thorVaults.vTHOR.address)"
+  for pair in thor:TestTHOR yThor:TestYTHOR usdc:TestUSDC; do
+    getter="${pair%%:*}" token="${pair#*:}"
+    expect "TestTokenFaucet.$getter" "$(call "$faucet" "$getter()(address)")" "$(cfg ".fixtures.tokens.$token.address")"
+    expect "old faucet's $token" "$(call "$(cfg ".fixtures.tokens.$token.address")" "balanceOf(address)(uint256)" "$old_faucet")" 0
+  done
+
+  publish_fixtures uthor "$(jq -n \
+    --arg vault "$vault" --argjson vaultBlock "$(broadcast_block "$run" "$vault")" \
+    --arg faucet "$faucet" --argjson faucetBlock "$(broadcast_block "$run" "$faucet")" \
+    --argjson spread "$(call "$faucet" "spreadBps()(uint16)")" --argjson cooldown "$(call "$faucet" "cooldown()(uint32)")" \
+    '{"thorVaults.uTHOR": {address: $vault, deployBlock: $vaultBlock},
+      TestTokenFaucet: {address: $faucet, deployBlock: $faucetBlock, spreadBps: $spread, cooldownSeconds: $cooldown}}')" "$run"
 }
 
 build_trees() {
@@ -346,4 +404,5 @@ deploy_system() {
 case "$TARGET" in
   system) deploy_system ;;
   fixtures) deploy_fixtures ;;
+  uthor) deploy_uthor ;;
 esac

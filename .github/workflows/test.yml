@@ -124,6 +124,10 @@ jobs:
               <(jq -S . "integration/abi/$contract.json")
           done
 
+      - name: Run staging test-contract tests
+        working-directory: staging
+        run: forge test -vv
+
       - name: Check integration example syntax
         run: |
           node --check integration/examples/user-actions.mjs
