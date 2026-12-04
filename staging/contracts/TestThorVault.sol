@@ -14,7 +14,6 @@ abstract contract TestThorVault is ERC4626 {
 
     uint256 private constant PRECISION = 1e30;
 
-    address public immutable owner;
     IERC20 public immutable rewardToken;
 
     uint256 public rewardPerShare;
@@ -28,13 +27,12 @@ abstract contract TestThorVault is ERC4626 {
         ERC20(name_, symbol_)
         ERC4626(thor)
     {
-        owner = msg.sender;
         rewardToken = rewardToken_;
     }
 
-    /// @notice Pulls reward tokens from the owner and splits them across the current share holders.
+    /// @notice Pulls reward tokens from the caller and splits them across the current share holders.
+    /// Anyone may pay in, so testers and the staging worker can fund rewards from their own test USDC.
     function addRewards(uint256 amount) external {
-        require(msg.sender == owner, "Not owner");
         require(address(rewardToken) != address(0), "No rewards");
         uint256 supply = totalSupply();
         require(supply > 0, "No shares");

@@ -125,8 +125,8 @@
     },
     "thorVaults": {
       "uTHOR": {
-        "address": "0x5E7140c6C90AfaEC8068088cbeeF6F9d5399736A",
-        "deployBlock": 62567756
+        "address": "0x048a04d9F48053c03D825Ad15e1FC42eA2c8fDC6",
+        "deployBlock": 65074217
       },
       "vTHOR": {
         "address": "0x335907127273a256f02b8696fA0C6383569B47e1",
@@ -134,8 +134,8 @@
       }
     },
     "TestTokenFaucet": {
-      "address": "0x9892594a7DaC3E0060605C95e19d21C87110d40D",
-      "deployBlock": 62567761,
+      "address": "0x67E600038DD2Cc52CD2428Fb77C6c0Fe5A708329",
+      "deployBlock": 65074220,
       "spreadBps": 2000,
       "cooldownSeconds": 300
     },
@@ -260,6 +260,10 @@
       "contracts.RateLimitedForwarder": "0x72622138fe7A143131b499506849BD28B4Ea8934",
       "pools.METRO/USDC": "0x0F4B729be4bff21786864adda68C887df3cc1CBD",
       "sourceCommit": "7055aa0"
+    },
+    "uthor-2026-12-02": {
+      "thorVaults.uTHOR": "0x5E7140c6C90AfaEC8068088cbeeF6F9d5399736A",
+      "TestTokenFaucet": "0x9892594a7DaC3E0060605C95e19d21C87110d40D"
     }
   }
 }
