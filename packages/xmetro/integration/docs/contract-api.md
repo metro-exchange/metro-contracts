@@ -45,6 +45,8 @@ Owners do not automatically receive these business permissions. `true` grants an
 | MetroDistributor V1/V2 owner | `setForwarder(forwarder)` | `address(0)` skips the pull; otherwise `forwarder.token()` must equal the reward USDC. |
 | MetroDistributor V1/V2 owner | `setTreasury(treasury)` | Nonzero treasury recipient. |
 | MetroDistributor V1/V2 owner | `setRouters(routerV2,oneInchRouter)` | Buyback routers: Uniswap V2 router and 1inch v6 router. Each must be `address(0)` (route disabled) or a contract. |
+| MetroDistributor V1/V2 owner | `setReferencePrice(price)` | Sets the buyback `referencePrice` (unit below) and restarts its update clock. `0` returns to the unset state. |
+| MetroDistributor V1/V2 owner | `setPriceGuard(maxDeviationBps,followTime)` | Defaults `2,000` bps and `86,400` s. `maxDeviationBps` must be at most `10,000` and `followTime` nonzero, else `InvalidPriceGuard`. `10,000` disables the guard. |
 | MetroDistributor V1 owner | `setPolVault(vault)` | Nonzero POL vault recipient. |
 | MetroDistributor V2 owner | `setBucketBps(stakers,treasury,buyback)` | Must sum to exactly `10,000`. |
 | MetroDistributor V2 owner | `setBurnAddress(burnAddress)` | Nonzero recipient of bought METRO; defaults to `0x000000000000000000000000000000000000dEaD`. |
@@ -85,7 +87,8 @@ buyback(uint256 amountIn, uint256 minMetroOut, uint256 deadline, bytes swapData)
 - `dexType = 2`: `routeData` is 1inch v6 `swap` calldata (selector `0x07ed2379`) with `srcToken` USDC, `dstToken` METRO, `dstReceiver` the distributor, `amount == amountIn`, `minReturnAmount >= minMetroOut`, no `flags & 7`, and an executor and `srcReceiver` that have code.
 - Any other `dexType` (including `1`, V3) reverts with `InvalidSwapRequest`; an unset router reverts with `RouterNotSet`.
 - The distributor approves exactly `amountIn`, clears the allowance after the swap, requires its USDC balance to drop by exactly `amountIn` and its METRO gain to equal the router-reported amount (`SwapAccountingMismatch`) and to be at least `minMetroOut` (`SlippageExceeded`).
-- The METRO goes to `polVault` (V1) or `burnAddress` (V2), read when `buyback` runs, and the call emits `BuybackExecuted(recipient,usdcIn,metroOut)`.
+- Price guard: the executed price is `metroOut * 1e18 / usdcIn` in base units (METRO base units per USDC base unit, scaled by `1e18`). At 1 METRO = 0.05 USDC (18 and 6 decimals) it is `20e18 * 1e18 / 1e6 = 2e31`. `buyback` reverts with `BuybackBelowReferencePrice` when the executed price is below `referencePrice * (10,000 - maxPriceDeviationBps) / 10,000`; a better price always passes. When `referencePrice` is `0`, the buyback passes and sets it to the executed price. Otherwise each successful buyback moves `referencePrice` toward the executed price by `min(elapsed, priceFollowTime) / priceFollowTime` of the gap, where `elapsed` is the time since `referencePriceUpdatedAt` (the last buyback or `setReferencePrice`). A second buyback in the same block does not move it.
+- The METRO goes to `polVault` (V1) or `burnAddress` (V2), read when `buyback` runs, and the call emits `BuybackExecuted(recipient,usdcIn,metroOut,referencePrice,executedPrice)`, where `referencePrice` is the value the buyback was checked against, before the update.
 
 A failed or unavailable swap never blocks `distribute`; the set-aside USDC keeps accruing. `rescueTokens` on the reward USDC lowers `pendingBuyback` to the remaining balance, which is also the owner's way to withdraw set-aside USDC.
 
