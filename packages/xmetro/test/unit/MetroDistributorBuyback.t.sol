@@ -4,6 +4,7 @@ pragma solidity 0.8.38;
 import "forge-std/Test.sol";
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {MetroDistributorBase} from "../../src/MetroDistributorBase.sol";
 import {MetroDistributorV1} from "../../src/MetroDistributorV1.sol";
 import {MetroDistributorV2} from "../../src/MetroDistributorV2.sol";
@@ -105,7 +106,7 @@ abstract contract MetroDistributorBuybackTest is MetroDistributorFixture {
         uint256 expectedOut = pending * 1e12;
 
         vm.expectEmit(true, false, false, true, address(distributor));
-        emit MetroDistributorBase.BuybackExecuted(_recipient(), pending, expectedOut);
+        emit MetroDistributorBase.BuybackExecuted(_recipient(), pending, expectedOut, 0, 1e30);
         assertEq(_buyback(pending, expectedOut, _v2Data(pending)), expectedOut);
 
         assertEq(metro.balanceOf(_recipient()), expectedOut);
@@ -119,7 +120,7 @@ abstract contract MetroDistributorBuybackTest is MetroDistributorFixture {
         uint256 pending = _distribute(GROSS);
 
         vm.expectEmit(true, false, false, true, address(distributor));
-        emit MetroDistributorBase.BuybackExecuted(_recipient(), pending, pending);
+        emit MetroDistributorBase.BuybackExecuted(_recipient(), pending, pending, 0, 1e18);
         _buyback(pending, pending, _oneInchData(_desc(pending, pending)));
 
         assertEq(metro.balanceOf(_recipient()), pending);
@@ -185,6 +186,7 @@ abstract contract MetroDistributorBuybackTest is MetroDistributorFixture {
     function test_State_PartialBuybacksDrainPendingInChunks() public {
         uint256 pending = _distribute(GROSS);
         uint256 chunk = pending / 4;
+        routerV2.setOutPerIn(1);
         _buyback(chunk, 1, _v2Data(chunk));
         assertEq(distributor.pendingBuyback(), pending - chunk);
         _buyback(pending - chunk, 1, _oneInchData(_desc(pending - chunk, 1)));
@@ -258,6 +260,146 @@ abstract contract MetroDistributorBuybackTest is MetroDistributorFixture {
         distributor.setRouters(address(0), address(oneInch));
         assertEq(distributor.routerV2(), address(0));
         assertEq(distributor.oneInchRouter(), address(oneInch));
+    }
+
+    function _buybackAt(uint256 outPerIn, uint256 amountIn) internal {
+        routerV2.setOutPerIn(outPerIn);
+        _buyback(amountIn, 1, _v2Data(amountIn));
+    }
+
+    function _expectPriceGuardRevert(uint256 outPerIn, uint256 amountIn) internal {
+        routerV2.setOutPerIn(outPerIn);
+        _expectBuybackRevert(
+            _err(MetroDistributorBase.BuybackBelowReferencePrice.selector), amountIn, 1, _v2Data(amountIn)
+        );
+    }
+
+    function test_PriceGuard_Defaults() public view {
+        assertEq(distributor.maxPriceDeviationBps(), 2_000);
+        assertEq(distributor.priceFollowTime(), 1 days);
+        assertEq(distributor.referencePrice(), 0);
+    }
+
+    function test_PriceGuard_FirstBuybackSeedsReference() public {
+        uint256 chunk = _distribute(GROSS) / 8;
+        _buybackAt(1e11, chunk);
+        assertEq(distributor.referencePrice(), 1e29);
+        assertEq(distributor.referencePriceUpdatedAt(), block.timestamp);
+    }
+
+    function test_PriceGuard_ThresholdBoundary() public {
+        uint256 chunk = _distribute(GROSS) / 8;
+        _buybackAt(1e12, chunk);
+        uint64 seededAt = distributor.referencePriceUpdatedAt();
+        vm.warp(block.timestamp + 1 hours);
+
+        _expectPriceGuardRevert(8e11 - 1, chunk);
+        assertEq(distributor.referencePrice(), 1e30);
+        assertEq(distributor.referencePriceUpdatedAt(), seededAt);
+
+        _buybackAt(8e11, chunk);
+        assertEq(distributor.referencePriceUpdatedAt(), block.timestamp);
+        _distribute(GROSS);
+    }
+
+    function test_PriceGuard_BetterPriceAlwaysPassesAndMovesUp() public {
+        uint256 chunk = _distribute(GROSS) / 8;
+        _buybackAt(1e12, chunk);
+        vm.warp(block.timestamp + 12 hours);
+        _buybackAt(3e12, chunk);
+        assertEq(distributor.referencePrice(), 2e30);
+    }
+
+    function test_PriceGuard_TimeWeightedMoveDown() public {
+        uint256 chunk = _distribute(GROSS) / 8;
+        _buybackAt(1e12, chunk);
+        vm.warp(block.timestamp + 6 hours);
+        _buybackAt(9e11, chunk);
+        assertEq(distributor.referencePrice(), 0.975e30);
+
+        _buybackAt(8e11, chunk);
+        assertEq(distributor.referencePrice(), 0.975e30);
+
+        vm.warp(block.timestamp + 2 days);
+        _buybackAt(9e11, chunk);
+        assertEq(distributor.referencePrice(), 0.9e30);
+    }
+
+    function test_PriceGuard_DustBuybacksCannotWalkReference() public {
+        uint256 chunk = _distribute(GROSS) / 8;
+        _buybackAt(1e12, chunk);
+        for (uint256 i; i < 20; ++i) {
+            _buybackAt(8e11, 1);
+        }
+        assertEq(distributor.referencePrice(), 1e30);
+
+        for (uint256 i; i < 20; ++i) {
+            vm.warp(block.timestamp + 1);
+            _buybackAt(8e11, 1);
+        }
+        assertGe(distributor.referencePrice(), 1e30 - 20 * (uint256(0.2e30) / 1 days) - 20);
+    }
+
+    function test_PriceGuard_OwnerSetsReference() public {
+        uint256 chunk = _distribute(GROSS) / 8;
+        vm.prank(outsider);
+        vm.expectRevert(abi.encodeWithSignature("OwnableUnauthorizedAccount(address)", outsider));
+        distributor.setReferencePrice(2e30);
+
+        vm.expectEmit(false, false, false, true, address(distributor));
+        emit MetroDistributorBase.ReferencePriceUpdated(0, 2e30);
+        distributor.setReferencePrice(2e30);
+        assertEq(distributor.referencePriceUpdatedAt(), block.timestamp);
+        _expectPriceGuardRevert(1e12, chunk);
+
+        distributor.setReferencePrice(0);
+        _buybackAt(1e12, chunk);
+        assertEq(distributor.referencePrice(), 1e30);
+    }
+
+    function test_PriceGuard_SetPriceGuardValidation() public {
+        uint256 chunk = _distribute(GROSS) / 8;
+        vm.prank(outsider);
+        vm.expectRevert(abi.encodeWithSignature("OwnableUnauthorizedAccount(address)", outsider));
+        distributor.setPriceGuard(10_000, 1 days);
+
+        vm.expectRevert(MetroDistributorBase.InvalidPriceGuard.selector);
+        distributor.setPriceGuard(10_001, 1 days);
+        vm.expectRevert(MetroDistributorBase.InvalidPriceGuard.selector);
+        distributor.setPriceGuard(2_000, 0);
+
+        vm.expectEmit(false, false, false, true, address(distributor));
+        emit MetroDistributorBase.PriceGuardUpdated(10_000, 1 hours);
+        distributor.setPriceGuard(10_000, 1 hours);
+        assertEq(distributor.maxPriceDeviationBps(), 10_000);
+        assertEq(distributor.priceFollowTime(), 1 hours);
+
+        _buybackAt(1e12, chunk);
+        _buybackAt(1, chunk);
+    }
+
+    function testFuzz_PriceGuard(uint256 refSeed, uint256 outSeed, uint32 elapsedSeed) public {
+        uint256 chunk = _distribute(GROSS) / 8;
+        uint256 ref = bound(refSeed, 1e24, 1e36);
+        uint256 elapsed = bound(uint256(elapsedSeed), 0, 3 days);
+        uint256 outPerIn = bound(outSeed, 1, 1e18);
+        uint256 executed = outPerIn * 1e18;
+
+        distributor.setReferencePrice(ref);
+        vm.warp(block.timestamp + elapsed);
+        metro.mint(address(routerV2), chunk * outPerIn);
+
+        if (executed < ref * 8_000 / 10_000) {
+            _expectPriceGuardRevert(outPerIn, chunk);
+            assertEq(distributor.referencePrice(), ref);
+            return;
+        }
+
+        _buybackAt(outPerIn, chunk);
+        uint256 updated = distributor.referencePrice();
+        assertGe(updated, Math.min(ref, executed));
+        assertLe(updated, Math.max(ref, executed));
+        if (elapsed >= 1 days) assertEq(updated, executed);
     }
 }
 
