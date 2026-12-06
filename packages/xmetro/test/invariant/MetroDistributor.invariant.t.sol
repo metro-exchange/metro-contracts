@@ -5,6 +5,7 @@ import "forge-std/Test.sol";
 import "forge-std/StdInvariant.sol";
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {MetroToken} from "../../src/metro.sol";
 import {xMETRO} from "../../src/xMETRO.sol";
 import {MetroDistributorBase} from "../../src/MetroDistributorBase.sol";
@@ -65,7 +66,7 @@ contract MetroDistributorInvariantTest is StdInvariant, MetroDistributorFixture 
         _handOver(v2);
 
         targetContract(address(handler));
-        bytes4[] memory selectors = new bytes4[](8);
+        bytes4[] memory selectors = new bytes4[](9);
         selectors[0] = handler.inject.selector;
         selectors[1] = handler.setReleasable.selector;
         selectors[2] = handler.setCommission.selector;
@@ -74,6 +75,7 @@ contract MetroDistributorInvariantTest is StdInvariant, MetroDistributorFixture 
         selectors[5] = handler.distributeV2.selector;
         selectors[6] = handler.buybackV1.selector;
         selectors[7] = handler.buybackV2.selector;
+        selectors[8] = handler.setRouterPrice.selector;
         targetSelector(FuzzSelector({addr: address(handler), selectors: selectors}));
     }
 
@@ -118,6 +120,11 @@ contract MetroDistributorInvariantTest is StdInvariant, MetroDistributorFixture 
         assertEq(metro.balanceOf(DEAD), handler.metroBoughtV2());
         assertEq(metro.balanceOf(address(v1)) + metro.balanceOf(address(v2)), 0);
     }
+
+    function invariant_V1ReferencePriceStaysWithinExecutedRange() public view {
+        uint256 ref = v1.referencePrice();
+        assertTrue(ref == 0 || (handler.minExecutedV1() <= ref && ref <= handler.maxExecutedV1()));
+    }
 }
 
 contract MetroDistributorHandler is Test {
@@ -136,6 +143,8 @@ contract MetroDistributorHandler is Test {
     uint256 public injectedV2;
     uint256 public metroBoughtV1;
     uint256 public metroBoughtV2;
+    uint256 public minExecutedV1 = type(uint256).max;
+    uint256 public maxExecutedV1;
 
     constructor(
         MetroDistributorV1 v1_,
@@ -193,12 +202,21 @@ contract MetroDistributorHandler is Test {
         v2.distribute(bound(uint256(maxSeed), 0, 2_000_000e6));
     }
 
+    function setRouterPrice(uint96 seed, uint32 elapsedSeed) external {
+        uniswapRouter.setOutPerIn(bound(uint256(seed), 5e11, 2e12));
+        skip(bound(uint256(elapsedSeed), 0, 2 days));
+    }
+
     function buybackV1(uint96 amountSeed) external {
         uint256 pending = v1.pendingBuyback();
         if (pending == 0) return;
         uint256 amount = bound(uint256(amountSeed), 1, pending);
         metro.mint(address(uniswapRouter), amount * uniswapRouter.outPerIn());
-        metroBoughtV1 += v1.buyback(amount, 1, block.timestamp + 1, SwapData.v2(address(usdc), address(metro), amount));
+        uint256 out = v1.buyback(amount, 1, block.timestamp + 1, SwapData.v2(address(usdc), address(metro), amount));
+        metroBoughtV1 += out;
+        uint256 executed = Math.mulDiv(out, 1e18, amount);
+        minExecutedV1 = Math.min(minExecutedV1, executed);
+        maxExecutedV1 = Math.max(maxExecutedV1, executed);
     }
 
     function buybackV2(uint96 amountSeed) external {
