@@ -54,7 +54,7 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
     using SafeERC20 for IERC20;
 
     uint256 internal constant BPS_DENOMINATOR = 10_000;
-    uint256 internal constant PRICE_PRECISION = 1e18;
+    uint256 private constant PRICE_PRECISION = 1e18;
 
     IxMETRO public immutable xMETRO;
     IERC20 public immutable rewardToken;
