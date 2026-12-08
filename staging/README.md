@@ -41,7 +41,7 @@ Each staging-only contract has its own file in [`contracts/`](contracts):
 | `TestUSDC`, `TestTHOR`, `TestYTHOR` | USDC, THOR, yTHOR |
 | `TestUSDT`, `TestWBTC`, `TestGHO`, `TestXAUT` | Reward swap outputs |
 | `TestExtraToken` | A token outside the swap allowlist |
-| `TestUTHOR` | uTHOR: staked THOR paying USDC (`addRewards`) |
+| `TestUTHOR` | uTHOR: staked THOR paying USDC, which anyone adds with `addRewards` |
 | `TestVTHOR` | vTHOR: staked THOR |
 | `TestTokenFaucet` | Hands out THOR, yTHOR, USDC, uTHOR and vTHOR to testers |
 
@@ -63,6 +63,8 @@ staging/script/deploy.sh system            # rehearsal on a local fork of Base: 
 staging/script/deploy.sh system --live     # deploy to Base
 staging/script/deploy.sh fixtures          # rehearse a fixtures rebuild
 staging/script/deploy.sh fixtures --live
+staging/script/deploy.sh uthor             # rehearse replacing uTHOR alone, and the faucet, which holds its address
+staging/script/deploy.sh uthor --live
 ```
 
 Always run the rehearsal first. It starts `anvil` on a fork of Base, deploys as the staging owner and writes the result to `staging/output/<layer>-rehearsal.json`. Set `BASE_RPC_URL` to a private RPC; the public one rate-limits.
@@ -117,4 +119,4 @@ cast send <faucet> "setCooldown(uint32)" 300
 cast send <faucet> "withdraw(address,address,uint256)" <token> <to> <amount>
 ```
 
-uTHOR pays TestUSDC to its holders when the owner calls `addRewards(amount)`; vTHOR pays nothing.
+uTHOR pays TestUSDC to its holders when anyone calls `addRewards(amount)`, from the caller's own TestUSDC after an `approve`; vTHOR pays nothing. The faucet's uTHOR address is fixed, so `deploy.sh uthor` replaces both: the new faucet copies the old one's amounts, spread and cooldown and gets freshly minted stock. The old faucet and vault stay as they are: testers' uTHOR there still redeems, and the app keeps using them until it moves to the new addresses.
