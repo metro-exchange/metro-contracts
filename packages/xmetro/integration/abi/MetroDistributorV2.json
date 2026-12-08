@@ -238,13 +238,13 @@
   },
   {
     "type": "function",
-    "name": "priceFollowTime",
+    "name": "priceFollowVolume",
     "inputs": [],
     "outputs": [
       {
         "name": "",
-        "type": "uint32",
-        "internalType": "uint32"
+        "type": "uint128",
+        "internalType": "uint128"
       }
     ],
     "stateMutability": "view"
@@ -258,19 +258,6 @@
         "name": "",
         "type": "uint256",
         "internalType": "uint256"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "referencePriceUpdatedAt",
-    "inputs": [],
-    "outputs": [
-      {
-        "name": "",
-        "type": "uint64",
-        "internalType": "uint64"
       }
     ],
     "stateMutability": "view"
@@ -434,9 +421,9 @@
         "internalType": "uint16"
       },
       {
-        "name": "followTime",
-        "type": "uint32",
-        "internalType": "uint32"
+        "name": "followVolume",
+        "type": "uint128",
+        "internalType": "uint128"
       }
     ],
     "outputs": [],
@@ -863,10 +850,10 @@
         "internalType": "uint16"
       },
       {
-        "name": "followTime",
-        "type": "uint32",
+        "name": "followVolume",
+        "type": "uint128",
         "indexed": false,
-        "internalType": "uint32"
+        "internalType": "uint128"
       }
     ],
     "anonymous": false

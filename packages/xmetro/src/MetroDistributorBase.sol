@@ -70,8 +70,7 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
     address public routerV2;
     address public oneInchRouter;
     uint256 public referencePrice;
-    uint64 public referencePriceUpdatedAt;
-    uint32 public priceFollowTime;
+    uint128 public priceFollowVolume;
     uint16 public maxPriceDeviationBps;
 
     event OperatorUpdated(address indexed operator, bool allowed);
@@ -81,7 +80,7 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
     event TreasuryUpdated(address indexed oldTreasury, address indexed newTreasury);
     event RoutersUpdated(address indexed routerV2, address indexed oneInchRouter);
     event ReferencePriceUpdated(uint256 oldPrice, uint256 newPrice);
-    event PriceGuardUpdated(uint16 maxDeviationBps, uint32 followTime);
+    event PriceGuardUpdated(uint16 maxDeviationBps, uint128 followVolume);
     event TokensRescued(address indexed token, address indexed to, uint256 amount);
     event ForwarderPulled(address indexed forwarder, uint256 amount);
     event CommissionToppedUp(address indexed vault, uint256 amount);
@@ -107,7 +106,7 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
         rewardToken = IxMETRO(xMetro_).rewardToken();
         metro = IxMETRO(xMetro_).METRO();
         _setTreasury(treasury_);
-        _setPriceGuard(2_000, 1 days);
+        _setPriceGuard(2_000, 10_000e6);
     }
 
     modifier onlyOperator() {
@@ -169,11 +168,10 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
     function setReferencePrice(uint256 price) external onlyOwner {
         emit ReferencePriceUpdated(referencePrice, price);
         referencePrice = price;
-        referencePriceUpdatedAt = uint64(block.timestamp);
     }
 
-    function setPriceGuard(uint16 maxDeviationBps, uint32 followTime) external onlyOwner {
-        _setPriceGuard(maxDeviationBps, followTime);
+    function setPriceGuard(uint16 maxDeviationBps, uint128 followVolume) external onlyOwner {
+        _setPriceGuard(maxDeviationBps, followVolume);
     }
 
     function rescueTokens(address token, address to, uint256 amount) external onlyOwner {
@@ -291,20 +289,18 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
         if (checkedReference == 0) {
             referencePrice = executedPrice;
         } else {
-            uint256 followTime = priceFollowTime;
-            uint256 weight = Math.min(block.timestamp - referencePriceUpdatedAt, followTime);
+            uint256 volume = priceFollowVolume + usdcIn;
             referencePrice = executedPrice >= checkedReference
-                ? checkedReference + Math.mulDiv(executedPrice - checkedReference, weight, followTime)
-                : checkedReference - Math.mulDiv(checkedReference - executedPrice, weight, followTime);
+                ? checkedReference + Math.mulDiv(executedPrice - checkedReference, usdcIn, volume)
+                : checkedReference - Math.mulDiv(checkedReference - executedPrice, usdcIn, volume);
         }
-        referencePriceUpdatedAt = uint64(block.timestamp);
     }
 
-    function _setPriceGuard(uint16 maxDeviationBps, uint32 followTime) private {
-        require(maxDeviationBps <= BPS_DENOMINATOR && followTime != 0, InvalidPriceGuard());
+    function _setPriceGuard(uint16 maxDeviationBps, uint128 followVolume) private {
+        require(maxDeviationBps <= BPS_DENOMINATOR && followVolume != 0, InvalidPriceGuard());
         maxPriceDeviationBps = maxDeviationBps;
-        priceFollowTime = followTime;
-        emit PriceGuardUpdated(maxDeviationBps, followTime);
+        priceFollowVolume = followVolume;
+        emit PriceGuardUpdated(maxDeviationBps, followVolume);
     }
 
     function _setTreasury(address newTreasury) private {

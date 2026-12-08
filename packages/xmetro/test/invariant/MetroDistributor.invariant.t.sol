@@ -202,9 +202,8 @@ contract MetroDistributorHandler is Test {
         v2.distribute(bound(uint256(maxSeed), 0, 2_000_000e6));
     }
 
-    function setRouterPrice(uint96 seed, uint32 elapsedSeed) external {
+    function setRouterPrice(uint96 seed) external {
         uniswapRouter.setOutPerIn(bound(uint256(seed), 5e11, 2e12));
-        skip(bound(uint256(elapsedSeed), 0, 2 days));
     }
 
     function buybackV1(uint96 amountSeed) external {

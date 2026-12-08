@@ -276,7 +276,7 @@ abstract contract MetroDistributorBuybackTest is MetroDistributorFixture {
 
     function test_PriceGuard_Defaults() public view {
         assertEq(distributor.maxPriceDeviationBps(), 2_000);
-        assertEq(distributor.priceFollowTime(), 1 days);
+        assertEq(distributor.priceFollowVolume(), 10_000e6);
         assertEq(distributor.referencePrice(), 0);
     }
 
@@ -284,60 +284,49 @@ abstract contract MetroDistributorBuybackTest is MetroDistributorFixture {
         uint256 chunk = _distribute(GROSS) / 8;
         _buybackAt(1e11, chunk);
         assertEq(distributor.referencePrice(), 1e29);
-        assertEq(distributor.referencePriceUpdatedAt(), block.timestamp);
     }
 
     function test_PriceGuard_ThresholdBoundary() public {
         uint256 chunk = _distribute(GROSS) / 8;
         _buybackAt(1e12, chunk);
-        uint64 seededAt = distributor.referencePriceUpdatedAt();
-        vm.warp(block.timestamp + 1 hours);
 
         _expectPriceGuardRevert(8e11 - 1, chunk);
         assertEq(distributor.referencePrice(), 1e30);
-        assertEq(distributor.referencePriceUpdatedAt(), seededAt);
 
         _buybackAt(8e11, chunk);
-        assertEq(distributor.referencePriceUpdatedAt(), block.timestamp);
         _distribute(GROSS);
     }
 
     function test_PriceGuard_BetterPriceAlwaysPassesAndMovesUp() public {
         uint256 chunk = _distribute(GROSS) / 8;
+        distributor.setPriceGuard(2_000, uint128(chunk));
         _buybackAt(1e12, chunk);
-        vm.warp(block.timestamp + 12 hours);
         _buybackAt(3e12, chunk);
         assertEq(distributor.referencePrice(), 2e30);
     }
 
-    function test_PriceGuard_TimeWeightedMoveDown() public {
+    function test_PriceGuard_AmountWeightedMoveDown() public {
         uint256 chunk = _distribute(GROSS) / 8;
+        distributor.setPriceGuard(2_000, uint128(chunk));
         _buybackAt(1e12, chunk);
-        vm.warp(block.timestamp + 6 hours);
         _buybackAt(9e11, chunk);
-        assertEq(distributor.referencePrice(), 0.975e30);
+        assertEq(distributor.referencePrice(), 0.95e30);
 
-        _buybackAt(8e11, chunk);
-        assertEq(distributor.referencePrice(), 0.975e30);
-
-        vm.warp(block.timestamp + 2 days);
-        _buybackAt(9e11, chunk);
-        assertEq(distributor.referencePrice(), 0.9e30);
+        skip(30 days);
+        _buybackAt(9e11, chunk * 3);
+        assertEq(distributor.referencePrice(), 0.9125e30);
     }
 
     function test_PriceGuard_DustBuybacksCannotWalkReference() public {
         uint256 chunk = _distribute(GROSS) / 8;
         _buybackAt(1e12, chunk);
+        skip(30 days);
         for (uint256 i; i < 20; ++i) {
             _buybackAt(8e11, 1);
         }
-        assertEq(distributor.referencePrice(), 1e30);
+        assertGe(distributor.referencePrice(), 1e30 - 20 * 2e19);
 
-        for (uint256 i; i < 20; ++i) {
-            vm.warp(block.timestamp + 1);
-            _buybackAt(8e11, 1);
-        }
-        assertGe(distributor.referencePrice(), 1e30 - 20 * (uint256(0.2e30) / 1 days) - 20);
+        _expectPriceGuardRevert(7.9e11, distributor.pendingBuyback());
     }
 
     function test_PriceGuard_OwnerSetsReference() public {
@@ -349,7 +338,6 @@ abstract contract MetroDistributorBuybackTest is MetroDistributorFixture {
         vm.expectEmit(false, false, false, true, address(distributor));
         emit MetroDistributorBase.ReferencePriceUpdated(0, 2e30);
         distributor.setReferencePrice(2e30);
-        assertEq(distributor.referencePriceUpdatedAt(), block.timestamp);
         _expectPriceGuardRevert(1e12, chunk);
 
         distributor.setReferencePrice(0);
@@ -361,45 +349,43 @@ abstract contract MetroDistributorBuybackTest is MetroDistributorFixture {
         uint256 chunk = _distribute(GROSS) / 8;
         vm.prank(outsider);
         vm.expectRevert(abi.encodeWithSignature("OwnableUnauthorizedAccount(address)", outsider));
-        distributor.setPriceGuard(10_000, 1 days);
+        distributor.setPriceGuard(10_000, 1e6);
 
         vm.expectRevert(MetroDistributorBase.InvalidPriceGuard.selector);
-        distributor.setPriceGuard(10_001, 1 days);
+        distributor.setPriceGuard(10_001, 1e6);
         vm.expectRevert(MetroDistributorBase.InvalidPriceGuard.selector);
         distributor.setPriceGuard(2_000, 0);
 
         vm.expectEmit(false, false, false, true, address(distributor));
-        emit MetroDistributorBase.PriceGuardUpdated(10_000, 1 hours);
-        distributor.setPriceGuard(10_000, 1 hours);
+        emit MetroDistributorBase.PriceGuardUpdated(10_000, 1e6);
+        distributor.setPriceGuard(10_000, 1e6);
         assertEq(distributor.maxPriceDeviationBps(), 10_000);
-        assertEq(distributor.priceFollowTime(), 1 hours);
+        assertEq(distributor.priceFollowVolume(), 1e6);
 
         _buybackAt(1e12, chunk);
         _buybackAt(1, chunk);
     }
 
-    function testFuzz_PriceGuard(uint256 refSeed, uint256 outSeed, uint32 elapsedSeed) public {
-        uint256 chunk = _distribute(GROSS) / 8;
+    function testFuzz_PriceGuard(uint256 refSeed, uint256 outSeed, uint256 volumeSeed, uint256 amountSeed) public {
+        uint256 amountIn = bound(amountSeed, 1, _distribute(GROSS) / 8);
         uint256 ref = bound(refSeed, 1e24, 1e36);
-        uint256 elapsed = bound(uint256(elapsedSeed), 0, 3 days);
+        uint256 volume = bound(volumeSeed, 1, 1e12);
         uint256 outPerIn = bound(outSeed, 1, 1e18);
         uint256 executed = outPerIn * 1e18;
 
         distributor.setReferencePrice(ref);
-        vm.warp(block.timestamp + elapsed);
-        metro.mint(address(routerV2), chunk * outPerIn);
+        distributor.setPriceGuard(2_000, uint128(volume));
+        metro.mint(address(routerV2), amountIn * outPerIn);
 
         if (executed < ref * 8_000 / 10_000) {
-            _expectPriceGuardRevert(outPerIn, chunk);
+            _expectPriceGuardRevert(outPerIn, amountIn);
             assertEq(distributor.referencePrice(), ref);
             return;
         }
 
-        _buybackAt(outPerIn, chunk);
-        uint256 updated = distributor.referencePrice();
-        assertGe(updated, Math.min(ref, executed));
-        assertLe(updated, Math.max(ref, executed));
-        if (elapsed >= 1 days) assertEq(updated, executed);
+        _buybackAt(outPerIn, amountIn);
+        uint256 gap = Math.mulDiv(executed > ref ? executed - ref : ref - executed, amountIn, volume + amountIn);
+        assertEq(distributor.referencePrice(), executed > ref ? ref + gap : ref - gap);
     }
 }
 
