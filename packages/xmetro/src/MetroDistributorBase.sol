@@ -48,10 +48,13 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
     error InvalidRecipient();
     error BuybackExceedsPending();
     error RouterNotContract();
+    error InvalidPriceGuard();
+    error BuybackBelowReferencePrice();
 
     using SafeERC20 for IERC20;
 
     uint256 internal constant BPS_DENOMINATOR = 10_000;
+    uint256 private constant PRICE_PRECISION = 1e18;
 
     IxMETRO public immutable xMETRO;
     IERC20 public immutable rewardToken;
@@ -66,6 +69,9 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
     uint256 public pendingBuyback;
     address public routerV2;
     address public oneInchRouter;
+    uint256 public referencePrice;
+    uint128 public priceFollowVolume;
+    uint16 public maxPriceDeviationBps;
 
     event OperatorUpdated(address indexed operator, bool allowed);
     event CommissionVaultUpdated(address indexed oldVault, address indexed newVault);
@@ -73,6 +79,8 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
     event ForwarderUpdated(address indexed oldForwarder, address indexed newForwarder);
     event TreasuryUpdated(address indexed oldTreasury, address indexed newTreasury);
     event RoutersUpdated(address indexed routerV2, address indexed oneInchRouter);
+    event ReferencePriceSet(uint256 oldPrice, uint256 newPrice);
+    event PriceGuardUpdated(uint16 maxDeviationBps, uint128 followVolume);
     event TokensRescued(address indexed token, address indexed to, uint256 amount);
     event ForwarderPulled(address indexed forwarder, uint256 amount);
     event CommissionToppedUp(address indexed vault, uint256 amount);
@@ -88,7 +96,9 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
         uint256 marketSupportAmount,
         uint64 timestamp
     );
-    event BuybackExecuted(address indexed recipient, uint256 usdcIn, uint256 metroOut);
+    event BuybackExecuted(
+        address indexed recipient, uint256 usdcIn, uint256 metroOut, uint256 referencePrice, uint256 executedPrice
+    );
 
     constructor(address xMetro_, address treasury_, address owner_) Ownable(owner_) {
         require(xMetro_ != address(0), ZeroXMetro());
@@ -96,6 +106,7 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
         rewardToken = IxMETRO(xMetro_).rewardToken();
         metro = IxMETRO(xMetro_).METRO();
         _setTreasury(treasury_);
+        _setPriceGuard(2_000, 10_000e6);
     }
 
     modifier onlyOperator() {
@@ -152,6 +163,15 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
         routerV2 = routerV2_;
         oneInchRouter = oneInchRouter_;
         emit RoutersUpdated(routerV2_, oneInchRouter_);
+    }
+
+    function setReferencePrice(uint256 price) external onlyOwner {
+        emit ReferencePriceSet(referencePrice, price);
+        referencePrice = price;
+    }
+
+    function setPriceGuard(uint16 maxDeviationBps, uint128 followVolume) external onlyOwner {
+        _setPriceGuard(maxDeviationBps, followVolume);
     }
 
     function rescueTokens(address token, address to, uint256 amount) external onlyOwner {
@@ -224,9 +244,10 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
             oneInchRouter,
             swapData
         );
+        (uint256 checkedReference, uint256 executedPrice) = _applyPriceGuard(amountIn, metroOut);
         address recipient = _buybackRecipient();
         metro.safeTransfer(recipient, metroOut);
-        emit BuybackExecuted(recipient, amountIn, metroOut);
+        emit BuybackExecuted(recipient, amountIn, metroOut, checkedReference, executedPrice);
     }
 
     function _bucketBps() internal view virtual returns (uint256 treasuryBps, uint256 marketSupportBps);
@@ -252,6 +273,34 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
             rewardToken.safeTransfer(vault, commissionAmount);
             emit CommissionToppedUp(vault, commissionAmount);
         }
+    }
+
+    function _applyPriceGuard(uint256 usdcIn, uint256 metroOut)
+        private
+        returns (uint256 checkedReference, uint256 executedPrice)
+    {
+        checkedReference = referencePrice;
+        executedPrice = Math.mulDiv(metroOut, PRICE_PRECISION, usdcIn);
+        require(
+            executedPrice >= Math.mulDiv(checkedReference, BPS_DENOMINATOR - maxPriceDeviationBps, BPS_DENOMINATOR),
+            BuybackBelowReferencePrice()
+        );
+
+        if (checkedReference == 0) {
+            referencePrice = executedPrice;
+        } else {
+            uint256 volume = priceFollowVolume + usdcIn;
+            referencePrice = executedPrice >= checkedReference
+                ? checkedReference + Math.mulDiv(executedPrice - checkedReference, usdcIn, volume)
+                : checkedReference - Math.mulDiv(checkedReference - executedPrice, usdcIn, volume);
+        }
+    }
+
+    function _setPriceGuard(uint16 maxDeviationBps, uint128 followVolume) private {
+        require(maxDeviationBps <= BPS_DENOMINATOR && followVolume != 0, InvalidPriceGuard());
+        maxPriceDeviationBps = maxDeviationBps;
+        priceFollowVolume = followVolume;
+        emit PriceGuardUpdated(maxDeviationBps, followVolume);
     }
 
     function _setTreasury(address newTreasury) private {
