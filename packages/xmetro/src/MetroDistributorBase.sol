@@ -79,7 +79,7 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
     event ForwarderUpdated(address indexed oldForwarder, address indexed newForwarder);
     event TreasuryUpdated(address indexed oldTreasury, address indexed newTreasury);
     event RoutersUpdated(address indexed routerV2, address indexed oneInchRouter);
-    event ReferencePriceUpdated(uint256 oldPrice, uint256 newPrice);
+    event ReferencePriceSet(uint256 oldPrice, uint256 newPrice);
     event PriceGuardUpdated(uint16 maxDeviationBps, uint128 followVolume);
     event TokensRescued(address indexed token, address indexed to, uint256 amount);
     event ForwarderPulled(address indexed forwarder, uint256 amount);
@@ -166,7 +166,7 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
     }
 
     function setReferencePrice(uint256 price) external onlyOwner {
-        emit ReferencePriceUpdated(referencePrice, price);
+        emit ReferencePriceSet(referencePrice, price);
         referencePrice = price;
     }
 

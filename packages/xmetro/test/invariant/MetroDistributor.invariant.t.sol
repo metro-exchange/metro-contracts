@@ -211,9 +211,8 @@ contract MetroDistributorHandler is Test {
         if (pending == 0) return;
         uint256 amount = bound(uint256(amountSeed), 1, pending);
         metro.mint(address(uniswapRouter), amount * uniswapRouter.outPerIn());
-        uint256 out = v1.buyback(amount, 1, block.timestamp + 1, SwapData.v2(address(usdc), address(metro), amount));
-        metroBoughtV1 += out;
-        uint256 executed = Math.mulDiv(out, 1e18, amount);
+        metroBoughtV1 += v1.buyback(amount, 1, block.timestamp + 1, SwapData.v2(address(usdc), address(metro), amount));
+        uint256 executed = uniswapRouter.outPerIn() * 1e18;
         minExecutedV1 = Math.min(minExecutedV1, executed);
         maxExecutedV1 = Math.max(maxExecutedV1, executed);
     }

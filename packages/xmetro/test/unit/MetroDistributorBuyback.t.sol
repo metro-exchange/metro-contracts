@@ -186,7 +186,7 @@ abstract contract MetroDistributorBuybackTest is MetroDistributorFixture {
     function test_State_PartialBuybacksDrainPendingInChunks() public {
         uint256 pending = _distribute(GROSS);
         uint256 chunk = pending / 4;
-        routerV2.setOutPerIn(1);
+        distributor.setPriceGuard(10_000, 1e6);
         _buyback(chunk, 1, _v2Data(chunk));
         assertEq(distributor.pendingBuyback(), pending - chunk);
         _buyback(pending - chunk, 1, _oneInchData(_desc(pending - chunk, 1)));
@@ -262,6 +262,10 @@ abstract contract MetroDistributorBuybackTest is MetroDistributorFixture {
         assertEq(distributor.oneInchRouter(), address(oneInch));
     }
 
+    function _fundChunk() internal returns (uint256) {
+        return _distribute(GROSS) / 8;
+    }
+
     function _buybackAt(uint256 outPerIn, uint256 amountIn) internal {
         routerV2.setOutPerIn(outPerIn);
         _buyback(amountIn, 1, _v2Data(amountIn));
@@ -281,24 +285,27 @@ abstract contract MetroDistributorBuybackTest is MetroDistributorFixture {
     }
 
     function test_PriceGuard_FirstBuybackSeedsReference() public {
-        uint256 chunk = _distribute(GROSS) / 8;
+        uint256 chunk = _fundChunk();
         _buybackAt(1e11, chunk);
         assertEq(distributor.referencePrice(), 1e29);
     }
 
     function test_PriceGuard_ThresholdBoundary() public {
-        uint256 chunk = _distribute(GROSS) / 8;
+        uint256 chunk = _fundChunk();
+        distributor.setPriceGuard(2_000, uint128(chunk));
         _buybackAt(1e12, chunk);
+        uint256 pending = distributor.pendingBuyback();
 
         _expectPriceGuardRevert(8e11 - 1, chunk);
         assertEq(distributor.referencePrice(), 1e30);
+        assertEq(_distribute(GROSS), pending + _expectedPending(GROSS));
 
         _buybackAt(8e11, chunk);
-        _distribute(GROSS);
+        assertEq(distributor.referencePrice(), 0.9e30);
     }
 
     function test_PriceGuard_BetterPriceAlwaysPassesAndMovesUp() public {
-        uint256 chunk = _distribute(GROSS) / 8;
+        uint256 chunk = _fundChunk();
         distributor.setPriceGuard(2_000, uint128(chunk));
         _buybackAt(1e12, chunk);
         _buybackAt(3e12, chunk);
@@ -306,7 +313,7 @@ abstract contract MetroDistributorBuybackTest is MetroDistributorFixture {
     }
 
     function test_PriceGuard_AmountWeightedMoveDown() public {
-        uint256 chunk = _distribute(GROSS) / 8;
+        uint256 chunk = _fundChunk();
         distributor.setPriceGuard(2_000, uint128(chunk));
         _buybackAt(1e12, chunk);
         _buybackAt(9e11, chunk);
@@ -317,8 +324,8 @@ abstract contract MetroDistributorBuybackTest is MetroDistributorFixture {
         assertEq(distributor.referencePrice(), 0.9125e30);
     }
 
-    function test_PriceGuard_DustBuybacksCannotWalkReference() public {
-        uint256 chunk = _distribute(GROSS) / 8;
+    function test_PriceGuard_DustBuybacksAfterIdleCannotWalkReference() public {
+        uint256 chunk = _fundChunk();
         _buybackAt(1e12, chunk);
         skip(30 days);
         for (uint256 i; i < 20; ++i) {
@@ -330,13 +337,13 @@ abstract contract MetroDistributorBuybackTest is MetroDistributorFixture {
     }
 
     function test_PriceGuard_OwnerSetsReference() public {
-        uint256 chunk = _distribute(GROSS) / 8;
+        uint256 chunk = _fundChunk();
         vm.prank(outsider);
         vm.expectRevert(abi.encodeWithSignature("OwnableUnauthorizedAccount(address)", outsider));
         distributor.setReferencePrice(2e30);
 
         vm.expectEmit(false, false, false, true, address(distributor));
-        emit MetroDistributorBase.ReferencePriceUpdated(0, 2e30);
+        emit MetroDistributorBase.ReferencePriceSet(0, 2e30);
         distributor.setReferencePrice(2e30);
         _expectPriceGuardRevert(1e12, chunk);
 
@@ -346,7 +353,7 @@ abstract contract MetroDistributorBuybackTest is MetroDistributorFixture {
     }
 
     function test_PriceGuard_SetPriceGuardValidation() public {
-        uint256 chunk = _distribute(GROSS) / 8;
+        uint256 chunk = _fundChunk();
         vm.prank(outsider);
         vm.expectRevert(abi.encodeWithSignature("OwnableUnauthorizedAccount(address)", outsider));
         distributor.setPriceGuard(10_000, 1e6);

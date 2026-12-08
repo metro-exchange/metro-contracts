@@ -862,7 +862,7 @@
   },
   {
     "type": "event",
-    "name": "ReferencePriceUpdated",
+    "name": "ReferencePriceSet",
     "inputs": [
       {
         "name": "oldPrice",
