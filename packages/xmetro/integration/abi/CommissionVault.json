@@ -421,6 +421,24 @@
   },
   {
     "type": "function",
+    "name": "ownerRegisterCode",
+    "inputs": [
+      {
+        "name": "code",
+        "type": "string",
+        "internalType": "string"
+      },
+      {
+        "name": "payout",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "ownerSetPayoutAddress",
     "inputs": [
       {
@@ -556,11 +574,6 @@
         "internalType": "string[]"
       },
       {
-        "name": "addresses",
-        "type": "address[]",
-        "internalType": "address[]"
-      },
-      {
         "name": "cumulativeAmounts",
         "type": "uint256[]",
         "internalType": "uint256[]"
@@ -662,6 +675,11 @@
         "name": "amounts",
         "type": "uint256[]",
         "internalType": "uint256[]"
+      },
+      {
+        "name": "payouts",
+        "type": "address[]",
+        "internalType": "address[]"
       }
     ],
     "outputs": [],
@@ -845,6 +863,12 @@
         "type": "bytes32",
         "indexed": true,
         "internalType": "bytes32"
+      },
+      {
+        "name": "payout",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
       },
       {
         "name": "amount",
@@ -1190,6 +1214,19 @@
   },
   {
     "type": "event",
+    "name": "PauseChanged",
+    "inputs": [
+      {
+        "name": "paused",
+        "type": "bool",
+        "indexed": false,
+        "internalType": "bool"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "PayoutAddressChanged",
     "inputs": [
       {
@@ -1334,6 +1371,151 @@
   },
   {
     "type": "error",
+    "name": "AlreadyKnown",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "AlreadyOwner",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "AlreadyRegistered",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "BatchTooLarge",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "BelowMinimumClaim",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "CannotDecreaseAmount",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "ChangeAlreadyPending",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "ChangePending",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "CodeHasValue",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "CodeNotOnChain",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "DuplicateCodeInBatch",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "EmptyBatch",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "ExceedsMaxBatchDelta",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "ExceedsMaxCodeDelta",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "ExceedsMaxMinClaim",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "LengthMismatch",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "MigrationAlreadyFinalized",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "MigrationNotFinalized",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "NoPendingChange",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "NoPendingSettlement",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "NotAuthorized",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "NotGuardian",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "NotOperator",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "NotOwner",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "NotPendingOwner",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "NothingToClaim",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "Paused",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "PayoutTimelockTooShort",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "PendingSettlementExists",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "ReentrancyGuardReentrantCall",
     "inputs": []
   },
@@ -1347,5 +1529,85 @@
         "internalType": "address"
       }
     ]
+  },
+  {
+    "type": "error",
+    "name": "SameAddress",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "SettlementPending",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "TimelockNotExpired",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "TimelockTooShort",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "VaultUnderfunded",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "WrongSender",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "ZeroAddress",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "ZeroAmount",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "ZeroCodeHash",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "ZeroDistributor",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "ZeroGuardian",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "ZeroMaxBatchDelta",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "ZeroMaxCodeDelta",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "ZeroOperator",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "ZeroPayout",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "ZeroUSDC",
+    "inputs": []
   }
 ]

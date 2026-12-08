@@ -31,7 +31,7 @@ contract SourceCompatibleCommissionVault is ReentrancyGuard {
     mapping(bytes32 => uint256) public cumulativeAmount;
     mapping(bytes32 => uint256) public claimed;
     mapping(bytes32 => uint256) private pendingAmount;
-    mapping(bytes32 => address) private pendingBindAddress;
+    mapping(bytes32 => bool) private pendingInBatch;
     bytes32[] private pendingCodeHashes;
 
     event SettlementProposed(uint256 activationTime, uint256 count, uint256 batchIncrease);
@@ -81,26 +81,34 @@ contract SourceCompatibleCommissionVault is ReentrancyGuard {
         payoutTimelock = payoutTimelock_;
     }
 
-    function proposeSettlement(
-        string[] calldata codes,
-        address[] calldata addresses,
-        uint256[] calldata cumulativeAmounts
-    ) external onlyOperator whenNotPaused {
+    /// @dev Binding is register-only: settlement never sets a payout address.
+    function registerCode(string calldata code) external whenNotPaused {
+        bytes32 codeHash = keccak256(bytes(code));
+        require(payoutAddress[codeHash] == address(0), "Already registered");
+        require(!pendingInBatch[codeHash], "Settlement pending");
+        require(cumulativeAmount[codeHash] == 0, "Code has value");
+        payoutAddress[codeHash] = msg.sender;
+    }
+
+    function proposeSettlement(string[] calldata codes, uint256[] calldata cumulativeAmounts)
+        external
+        onlyOperator
+        whenNotPaused
+    {
         uint256 length = codes.length;
-        require(length != 0 && length == addresses.length && length == cumulativeAmounts.length, "Length mismatch");
+        require(length != 0 && length == cumulativeAmounts.length, "Length mismatch");
         require(length <= MAX_BATCH_SIZE && pendingCodeHashes.length == 0, "Pending settlement exists");
         uint256 batchIncrease;
         for (uint256 i; i < length; ++i) {
-            require(addresses[i] != address(0), "Zero address");
             bytes32 codeHash = keccak256(bytes(codes[i]));
-            require(pendingBindAddress[codeHash] == address(0), "Duplicate code in batch");
+            require(!pendingInBatch[codeHash], "Duplicate code in batch");
             uint256 current = cumulativeAmount[codeHash];
             require(cumulativeAmounts[i] >= current, "Cannot decrease amount");
             uint256 increase = cumulativeAmounts[i] - current;
             require(increase <= maxCodeDelta, "Exceeds max code delta");
             batchIncrease += increase;
             pendingAmount[codeHash] = cumulativeAmounts[i];
-            pendingBindAddress[codeHash] = addresses[i];
+            pendingInBatch[codeHash] = true;
             pendingCodeHashes.push(codeHash);
         }
         require(batchIncrease <= maxBatchDelta, "Exceeds max batch delta");
@@ -118,9 +126,8 @@ contract SourceCompatibleCommissionVault is ReentrancyGuard {
             uint256 next = pendingAmount[codeHash];
             totalIncrease += next - cumulativeAmount[codeHash];
             cumulativeAmount[codeHash] = next;
-            if (payoutAddress[codeHash] == address(0)) payoutAddress[codeHash] = pendingBindAddress[codeHash];
             delete pendingAmount[codeHash];
-            delete pendingBindAddress[codeHash];
+            delete pendingInBatch[codeHash];
             emit EntitlementUpdated(codeHash, payoutAddress[codeHash], next);
         }
         totalOwed += totalIncrease;
