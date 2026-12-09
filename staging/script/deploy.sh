@@ -5,6 +5,7 @@
 #   staging/script/deploy.sh system --live      redeploy the system on Base and update deployments/staging.json
 #   staging/script/deploy.sh fixtures [--live]  same for the fixtures (test tokens, mocks, test vaults, faucet, pools)
 #   staging/script/deploy.sh uthor [--live]     same for the uTHOR test vault alone, with a new faucet pointing at it
+#   staging/script/deploy.sh ythor [--live]     same for the yTHOR test vault; follow it with a system deploy
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -20,8 +21,8 @@ cfg() { jq -er "$1" "$CONFIG"; }
 
 TARGET="${1:-}"
 MODE="fork"
-[[ "$TARGET" == system || "$TARGET" == fixtures || "$TARGET" == uthor ]] || die "usage: $0 <system|fixtures|uthor> [--live]"
-if [[ $# -eq 2 && "$2" == --live ]]; then MODE="live"; elif [[ $# -ne 1 ]]; then die "usage: $0 <system|fixtures|uthor> [--live]"; fi
+[[ "$TARGET" == system || "$TARGET" == fixtures || "$TARGET" == uthor || "$TARGET" == ythor ]] || die "usage: $0 <system|fixtures|uthor|ythor> [--live]"
+if [[ $# -eq 2 && "$2" == --live ]]; then MODE="live"; elif [[ $# -ne 1 ]]; then die "usage: $0 <system|fixtures|uthor|ythor> [--live]"; fi
 
 for bin in forge cast anvil jq git; do command -v "$bin" >/dev/null || die "$bin is not installed"; done
 [[ -d "$ROOT/packages/xmetro/lib/openzeppelin-contracts" && -d "$ROOT/packages/commission/lib/openzeppelin-contracts" ]] \
@@ -178,40 +179,47 @@ deploy_fixtures() {
   publish fixtures "$fixtures" "$run"
 }
 
-deploy_uthor() {
-  local old_vault old_faucet
-  old_vault="$(cfg .fixtures.thorVaults.uTHOR.address)"
+# Replaces one THOR vault fixture and the faucet, whose address for it is fixed: redeploy_vault <uthor|ythor>.
+redeploy_vault() {
+  local name="$1" script symbol getter path
+  case "$name" in
+    uthor) script=RedeployUThor symbol=uTHOR getter=uThor path=thorVaults.uTHOR ;;
+    ythor) script=RedeployYThor symbol=yTHOR getter=yThor path=tokens.TestYTHOR ;;
+  esac
+  local old_faucet
   old_faucet="$(cfg .fixtures.TestTokenFaucet.address)"
-  expect "old TestTokenFaucet.uThor" "$(call "$old_faucet" "uThor()(address)")" "$old_vault"
-  log "staging/script/RedeployUThor.s.sol"
+  expect "old TestTokenFaucet.$getter" "$(call "$old_faucet" "$getter()(address)")" "$(cfg ".fixtures.$path.address")"
+  log "staging/script/$script.s.sol"
   (cd "$STAGING" && STAGING_OWNER="$OWNER" OLD_FAUCET="$old_faucet" \
-    forge script script/RedeployUThor.s.sol:RedeployUThor --rpc-url "$RPC_URL" --broadcast --slow "${SCRIPT_SIGNER[@]}") \
-    >>"$FORGE_LOG" 2>&1 || fail_log RedeployUThor
-  local out="$STAGING/output/uthor.json" run="$STAGING/broadcast/RedeployUThor.s.sol/$CHAIN_ID/run-latest.json"
-  local vault faucet pair getter token parts
-  vault="$(jq -er .uTHOR "$out")"
+    forge script "script/$script.s.sol:$script" --rpc-url "$RPC_URL" --broadcast --slow "${SCRIPT_SIGNER[@]}") \
+    >>"$FORGE_LOG" 2>&1 || fail_log "$script"
+  local out="$STAGING/output/$name.json" run="$STAGING/broadcast/$script.s.sol/$CHAIN_ID/run-latest.json"
+  local vault faucet pair fixture expected token parts
+  vault="$(jq -er ".$symbol" "$out")"
   faucet="$(jq -er .TestTokenFaucet "$out")"
 
-  log "verifying the new uTHOR and faucet"
-  expect "uTHOR.asset" "$(call "$vault" "asset()(address)")" "$(cfg .fixtures.tokens.TestTHOR.address)"
-  expect "uTHOR.rewardToken" "$(call "$vault" "rewardToken()(address)")" "$(cfg .fixtures.tokens.TestUSDC.address)"
+  log "verifying the new $symbol and faucet"
+  expect "$symbol.asset" "$(call "$vault" "asset()(address)")" "$(cfg .fixtures.tokens.TestTHOR.address)"
+  expect "$symbol.rewardToken" "$(call "$vault" "rewardToken()(address)")" "$(cfg .fixtures.tokens.TestUSDC.address)"
   expect "TestTokenFaucet.owner" "$(call "$faucet" "owner()(address)")" "$OWNER"
-  expect "TestTokenFaucet.uThor" "$(call "$faucet" "uThor()(address)")" "$vault"
-  expect "TestTokenFaucet.vThor" "$(call "$faucet" "vThor()(address)")" "$(cfg .fixtures.thorVaults.vTHOR.address)"
-  for pair in thor:TestTHOR yThor:TestYTHOR usdc:TestUSDC; do
-    getter="${pair%%:*}" token="${pair#*:}"
-    expect "TestTokenFaucet.$getter" "$(call "$faucet" "$getter()(address)")" "$(cfg ".fixtures.tokens.$token.address")"
+  for pair in thor:tokens.TestTHOR yThor:tokens.TestYTHOR uThor:thorVaults.uTHOR vThor:thorVaults.vTHOR usdc:tokens.TestUSDC; do
+    fixture="${pair#*:}"
+    expected="$(cfg ".fixtures.$fixture.address")"
+    [[ "$fixture" == "$path" ]] && expected="$vault"
+    expect "TestTokenFaucet.${pair%%:*}" "$(call "$faucet" "${pair%%:*}()(address)")" "$expected"
+  done
+  for token in TestTHOR TestUSDC; do
     [[ "$(call "$(cfg ".fixtures.tokens.$token.address")" "balanceOf(address)(uint256)" "$faucet")" != 0 ]] \
       || die "check failed: the new faucet holds no $token"
   done
 
-  parts="$(jq -n \
+  parts="$(jq -n --arg path "$path" \
     --arg vault "$vault" --argjson vaultBlock "$(broadcast_block "$run" "$vault")" \
     --arg faucet "$faucet" --argjson faucetBlock "$(broadcast_block "$run" "$faucet")" \
     --argjson spread "$(call "$faucet" "spreadBps()(uint16)")" --argjson cooldown "$(call "$faucet" "cooldown()(uint32)")" \
-    '{"thorVaults.uTHOR": {address: $vault, deployBlock: $vaultBlock},
+    '{($path): {address: $vault, deployBlock: $vaultBlock},
       TestTokenFaucet: {address: $faucet, deployBlock: $faucetBlock, spreadBps: $spread, cooldownSeconds: $cooldown}}')"
-  publish_fixtures uthor "$parts" "$run"
+  publish_fixtures "$name" "$parts" "$run"
 }
 
 build_trees() {
@@ -407,5 +415,5 @@ deploy_system() {
 case "$TARGET" in
   system) deploy_system ;;
   fixtures) deploy_fixtures ;;
-  uthor) deploy_uthor ;;
+  uthor | ythor) redeploy_vault "$TARGET" ;;
 esac
