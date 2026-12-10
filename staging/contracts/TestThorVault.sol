@@ -6,8 +6,8 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {ERC4626} from "@openzeppelin/contracts/token/ERC20/extensions/ERC4626.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 
-/// @notice Shared base of the staging uTHOR and vTHOR vaults: an ERC-4626 vault over the test THOR.
-/// With a reward token it also pays that token pro rata to share holders, the way uTHOR pays USDC;
+/// @notice Shared base of the staging yTHOR, uTHOR and vTHOR vaults: an ERC-4626 vault over the test THOR.
+/// With a reward token it also pays that token pro rata to share holders, the way yTHOR and uTHOR pay USDC;
 /// without one it behaves like vTHOR.
 abstract contract TestThorVault is ERC4626 {
     using SafeERC20 for IERC20;

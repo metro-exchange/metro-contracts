@@ -9,7 +9,8 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 /// @notice Hands out the QA migration test tokens from a stock the owner tops up.
 /// A claim picks any of THOR, yTHOR, uTHOR, vTHOR and USDC; the amounts are drawn
 /// around a base amount down to the last wei, so testers see odd balances.
-/// uTHOR and vTHOR are THOR deposited into the test vault for the claimer.
+/// yTHOR, uTHOR and vTHOR are THOR deposited into the test vault for the claimer, so the
+/// faucet never holds vault shares and takes no part of the vault rewards.
 /// The draw is predictable from block data, which is fine for worthless tokens.
 contract TestTokenFaucet is Ownable {
     using SafeERC20 for IERC20;
@@ -23,7 +24,7 @@ contract TestTokenFaucet is Ownable {
     uint16 public constant MAX_SPREAD_BPS = 10_000;
 
     IERC20 public immutable thor;
-    IERC20 public immutable yThor;
+    IERC4626 public immutable yThor;
     IERC4626 public immutable uThor;
     IERC4626 public immutable vThor;
     IERC20 public immutable usdc;
@@ -34,7 +35,7 @@ contract TestTokenFaucet is Ownable {
     mapping(address => uint256) public lastClaimAt;
     uint256 private _nonce;
 
-    /// @param token The THOR, yTHOR or USDC sent, or the uTHOR/vTHOR vault whose shares were minted.
+    /// @param token The THOR or USDC sent, or the yTHOR/uTHOR/vTHOR vault whose shares were minted.
     /// @param amount Tokens sent, or vault shares minted.
     event Claimed(address indexed user, address indexed token, uint256 amount);
     event BaseAmountsUpdated(uint256[TOKEN_COUNT] baseAmounts);
@@ -49,7 +50,7 @@ contract TestTokenFaucet is Ownable {
     constructor(
         address owner_,
         IERC20 thor_,
-        IERC20 yThor_,
+        IERC4626 yThor_,
         IERC4626 uThor_,
         IERC4626 vThor_,
         IERC20 usdc_,
@@ -57,7 +58,10 @@ contract TestTokenFaucet is Ownable {
         uint16 spreadBps_,
         uint32 cooldown_
     ) Ownable(owner_) {
-        require(uThor_.asset() == address(thor_) && vThor_.asset() == address(thor_), "Vault asset is not THOR");
+        require(
+            yThor_.asset() == address(thor_) && uThor_.asset() == address(thor_) && vThor_.asset() == address(thor_),
+            "Vault asset is not THOR"
+        );
         thor = thor_;
         yThor = yThor_;
         uThor = uThor_;
@@ -66,6 +70,7 @@ contract TestTokenFaucet is Ownable {
         _setBaseAmounts(baseAmounts_);
         _setSpread(spreadBps_);
         _setCooldown(cooldown_);
+        thor_.forceApprove(address(yThor_), type(uint256).max);
         thor_.forceApprove(address(uThor_), type(uint256).max);
         thor_.forceApprove(address(vThor_), type(uint256).max);
     }
@@ -81,13 +86,13 @@ contract TestTokenFaucet is Ownable {
         for (uint8 i = 0; i < TOKEN_COUNT; i++) {
             if ((selection >> i) & 1 == 0) continue;
             uint256 amount = _draw(baseAmounts[i]);
-            if (i == UTHOR || i == VTHOR) {
-                IERC4626 vault = i == UTHOR ? uThor : vThor;
-                emit Claimed(msg.sender, address(vault), vault.deposit(amount, msg.sender));
-            } else {
-                IERC20 token = i == THOR ? thor : i == YTHOR ? yThor : usdc;
+            if (i == THOR || i == USDC) {
+                IERC20 token = i == THOR ? thor : usdc;
                 token.safeTransfer(msg.sender, amount);
                 emit Claimed(msg.sender, address(token), amount);
+            } else {
+                IERC4626 vault = i == YTHOR ? yThor : i == UTHOR ? uThor : vThor;
+                emit Claimed(msg.sender, address(vault), vault.deposit(amount, msg.sender));
             }
         }
     }

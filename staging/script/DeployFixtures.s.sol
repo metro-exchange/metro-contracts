@@ -60,7 +60,7 @@ contract DeployFixtures is Script {
     struct Fixtures {
         ERC20Mintable usdc;
         ERC20Mintable thor;
-        ERC20Mintable yThor;
+        TestYTHOR yThor;
         ERC20Mintable usdt;
         ERC20Mintable wbtc;
         ERC20Mintable gho;
@@ -97,7 +97,6 @@ contract DeployFixtures is Script {
     function _deployTokens() internal returns (Fixtures memory f) {
         f.usdc = new TestUSDC();
         f.thor = new TestTHOR();
-        f.yThor = new TestYTHOR();
         f.usdt = new TestUSDT();
         f.wbtc = new TestWBTC();
         f.gho = new TestGHO();
@@ -127,12 +126,13 @@ contract DeployFixtures is Script {
     }
 
     function _deployThorVaultsAndFaucet(Fixtures memory f, address owner) internal {
+        f.yThor = new TestYTHOR(IERC20(address(f.thor)), IERC20(address(f.usdc)));
         f.uThor = new TestUTHOR(IERC20(address(f.thor)), IERC20(address(f.usdc)));
         f.vThor = new TestVTHOR(IERC20(address(f.thor)));
         f.faucet = new TestTokenFaucet(
             owner,
             IERC20(address(f.thor)),
-            IERC20(address(f.yThor)),
+            f.yThor,
             f.uThor,
             f.vThor,
             IERC20(address(f.usdc)),
@@ -141,7 +141,6 @@ contract DeployFixtures is Script {
             FAUCET_COOLDOWN
         );
         f.thor.mint(address(f.faucet), 10_000_000e18);
-        f.yThor.mint(address(f.faucet), 5_000_000e18);
         f.usdc.mint(address(f.faucet), 1_000_000e6);
     }
 
