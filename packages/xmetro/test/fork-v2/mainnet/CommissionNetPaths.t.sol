@@ -55,11 +55,9 @@ contract CommissionNetPathsMainnetTest is MainnetForkBase {
         // Create a real Vault shortfall: each 125 USDC gross sends 25 to Vault and 100 to Core.
         string[] memory codes = new string[](1);
         codes[0] = "commission-net-fork";
-        address[] memory payouts = new address[](1);
-        payouts[0] = makeAddr("commission-net-payee");
         uint256[] memory amounts = new uint256[](1);
         amounts[0] = 1_000e6;
-        vault.proposeSettlement(codes, payouts, amounts);
+        vault.proposeSettlement(codes, amounts);
         vm.warp(vault.pendingActivationTime());
         vault.activateSettlement();
         assertEq(vault.requiredTopUp(), 1_000e6);

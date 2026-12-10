@@ -49,11 +49,9 @@ contract CommissionRoutingMainnetTest is MainnetForkBase {
         if (amount == 0) return;
         string[] memory codes = new string[](1);
         codes[0] = "fork-commission-integration";
-        address[] memory payouts = new address[](1);
-        payouts[0] = makeAddr("commission-payee");
         uint256[] memory amounts = new uint256[](1);
         amounts[0] = amount;
-        vault.proposeSettlement(codes, payouts, amounts);
+        vault.proposeSettlement(codes, amounts);
         vm.warp(vault.pendingActivationTime());
         vault.activateSettlement();
         assertEq(vault.requiredReserve(), amount);
