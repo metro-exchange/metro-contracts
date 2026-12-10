@@ -97,7 +97,7 @@ contract DistributorBuybackMainnetTest is MainnetForkBase {
         uint256 minReturn = _minReturn();
 
         vm.expectEmit(true, false, false, false, RECEIVER);
-        emit MetroDistributorBase.BuybackExecuted(recipient, AMOUNT_IN, 0, 0, 0);
+        emit MetroDistributorBase.BuybackExecuted(recipient, AMOUNT_IN, 0);
         vm.prank(operator);
         uint256 metroOut = distributor.buyback(AMOUNT_IN, minReturn, block.timestamp + 300, _swapData());
 
