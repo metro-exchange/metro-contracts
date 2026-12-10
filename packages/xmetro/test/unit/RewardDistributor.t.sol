@@ -459,14 +459,14 @@ contract RewardDistributorTest is Test {
             1 minutes
         );
         string[] memory codes = new string[](1);
-        address[] memory payouts = new address[](1);
         uint256[] memory cumulative = new uint256[](1);
         codes[0] = "affiliate-code";
-        payouts[0] = affiliate;
         cumulative[0] = 20e6;
 
+        vm.prank(affiliate);
+        sourceVault.registerCode(codes[0]);
         vm.prank(vaultOperator);
-        sourceVault.proposeSettlement(codes, payouts, cumulative);
+        sourceVault.proposeSettlement(codes, cumulative);
         vm.warp(sourceVault.pendingActivationTime());
         sourceVault.activateSettlement();
         assertEq(sourceVault.requiredTopUp(), 20e6);
@@ -485,7 +485,7 @@ contract RewardDistributorTest is Test {
 
         cumulative[0] = 30e6;
         vm.prank(vaultOperator);
-        sourceVault.proposeSettlement(codes, payouts, cumulative);
+        sourceVault.proposeSettlement(codes, cumulative);
         vm.warp(sourceVault.pendingActivationTime());
         sourceVault.activateSettlement();
         assertEq(sourceVault.requiredTopUp(), 10e6);
