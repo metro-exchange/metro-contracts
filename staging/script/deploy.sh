@@ -68,14 +68,41 @@ else
 fi
 [[ "$(cast chain-id --rpc-url "$RPC_URL")" == "$CHAIN_ID" ]] || die "RPC is not Base"
 
+# The public Base RPC is load-balanced, and a node that has not seen the last transaction yet reports the owner's old
+# nonce, so the next step reuses it and fails. The script counts the nonce itself and waits for the RPC to catch up.
+owner_nonce() { cast nonce "$OWNER" --rpc-url "$RPC_URL"; }
+owner_nonce >"$WORK/nonce"
+next_nonce() { cat "$WORK/nonce"; }
+await_nonce() {
+  local want seen=0
+  want=$(($(next_nonce) + $1))
+  echo "$want" >"$WORK/nonce"
+  for _ in $(seq 1 120); do
+    if [[ "$(owner_nonce)" -ge "$want" ]]; then
+      seen=$((seen + 1))
+      [[ "$seen" -ge 3 ]] && return
+    else
+      seen=0
+    fi
+    sleep 1
+  done
+  die "the RPC still reports the owner's nonce below $want"
+}
+script_sent() {
+  local sent
+  sent="$(jq -er '.transactions | length' "$1")"
+  await_nonce "$sent"
+}
+
 TX_LOG="$WORK/transactions.log"
 FORGE_LOG="$WORK/forge.log"
 fail_log() { tail -n 60 "$FORGE_LOG" >&2; die "$1 failed; full forge output above"; }
 : >"$TX_LOG"
 send() {
   local out hash
-  out="$(cast send --rpc-url "$RPC_URL" "${TX_SIGNER[@]}" --json "$@" 2>&1)" || die "transaction failed: $*: $out"
+  out="$(cast send --rpc-url "$RPC_URL" "${TX_SIGNER[@]}" --nonce "$(next_nonce)" --json "$@" 2>&1)" || die "transaction failed: $*: $out"
   hash="$(jq -er 'select(.status == "0x1") | .transactionHash' <<<"$out")" || die "transaction reverted: $*: $out"
+  await_nonce 1
   echo "$hash $*" >>"$TX_LOG"
   echo "$hash"
 }
@@ -158,6 +185,7 @@ deploy_fixtures() {
     forge script script/DeployFixtures.s.sol:DeployFixtures --rpc-url "$RPC_URL" --broadcast --slow "${SCRIPT_SIGNER[@]}") \
     >>"$FORGE_LOG" 2>&1 || fail_log DeployFixtures
   local out="$STAGING/output/fixtures.json" run="$STAGING/broadcast/DeployFixtures.s.sol/$CHAIN_ID/run-latest.json"
+  script_sent "$run"
   local fixtures
   fixtures="$(jq --slurpfile run "$run" '
     def hex: ltrimstr("0x") | ascii_downcase | explode | reduce .[] as $c (0; . * 16 + (if $c >= 97 then $c - 87 else $c - 48 end));
@@ -194,6 +222,7 @@ redeploy_vault() {
     forge script "script/$script.s.sol:$script" --rpc-url "$RPC_URL" --broadcast --slow "${SCRIPT_SIGNER[@]}") \
     >>"$FORGE_LOG" 2>&1 || fail_log "$script"
   local out="$STAGING/output/$name.json" run="$STAGING/broadcast/$script.s.sol/$CHAIN_ID/run-latest.json"
+  script_sent "$run"
   local vault faucet pair fixture expected token parts
   vault="$(jq -er ".$symbol" "$out")"
   faucet="$(jq -er .TestTokenFaucet "$out")"
@@ -290,6 +319,8 @@ deploy_system() {
   (cd "$WORK/xmetro" && FOUNDRY_PROFILE=deploy forge script script/Deploy.s.sol:Deploy \
     --rpc-url "$RPC_URL" --broadcast --slow "${SCRIPT_SIGNER[@]}") \
     >>"$FORGE_LOG" 2>&1 || fail_log "xmetro Deploy.s.sol"
+  local deploy_run="$WORK/xmetro/broadcast/Deploy.s.sol/$CHAIN_ID/run-latest.json"
+  script_sent "$deploy_run"
   local out="$WORK/xmetro/deployments/$CHAIN_ID/addresses.json"
   local metro xmetro impl proxy reward_distributor escrow
   metro="$(jq -er .metro "$out")"
@@ -305,6 +336,7 @@ deploy_system() {
     forge script script/Deploy.s.sol:Deploy --rpc-url "$RPC_URL" --broadcast --slow "${SCRIPT_SIGNER[@]}") \
     >>"$FORGE_LOG" 2>&1 || fail_log "commission Deploy.s.sol"
   local vault_run="$WORK/commission/broadcast/Deploy.s.sol/$CHAIN_ID/run-latest.json" vault
+  script_sent "$vault_run"
   vault="$(jq -er 'first(.receipts[] | select(.contractAddress != null) | .contractAddress)' "$vault_run")"
 
   log "packages/xmetro script/DeploySwapExecutor.s.sol"
@@ -314,6 +346,7 @@ deploy_system() {
     --rpc-url "$RPC_URL" --broadcast --slow "${SCRIPT_SIGNER[@]}") \
     >>"$FORGE_LOG" 2>&1 || fail_log DeploySwapExecutor.s.sol
   local executor_run="$WORK/xmetro/broadcast/DeploySwapExecutor.s.sol/$CHAIN_ID/run-latest.json" swap_executor
+  script_sent "$executor_run"
   swap_executor="$(jq -er .swapExecutor "$WORK/xmetro/deployments/$CHAIN_ID/swap-executor.json")"
 
   log "packages/xmetro script/DeployMetroDistributor.s.sol"
@@ -324,6 +357,7 @@ deploy_system() {
     --rpc-url "$RPC_URL" --broadcast --slow "${SCRIPT_SIGNER[@]}") \
     >>"$FORGE_LOG" 2>&1 || fail_log DeployMetroDistributor.s.sol
   local distributor_run="$WORK/xmetro/broadcast/DeployMetroDistributor.s.sol/$CHAIN_ID/run-latest.json" distributor
+  script_sent "$distributor_run"
   distributor="$(jq -er .distributor "$WORK/xmetro/deployments/$CHAIN_ID/metro-distributor-v1.json")"
 
   log "RateLimitedForwarder, owned by the staging owner (the production script requires a Safe owner)"
@@ -380,7 +414,7 @@ deploy_system() {
   expect "xMETRO runtime code" "$(mask_immutables "$(cast code "$xmetro" --rpc-url "$RPC_URL")" "$artifact")" \
     "$(mask_immutables "$(jq -r .deployedBytecode.object "$artifact")" "$artifact")"
 
-  local timers system deploy_run="$WORK/xmetro/broadcast/Deploy.s.sol/$CHAIN_ID/run-latest.json"
+  local timers system
   timers="$(jq -n \
     --argjson unstakeDelay "$(call "$xmetro" "UNSTAKE_DELAY()(uint64)")" \
     --argjson yThorExitRamp "$(call "$xmetro" "YTHOR_EXIT_RAMP()(uint64)")" \

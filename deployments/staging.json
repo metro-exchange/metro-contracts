@@ -11,7 +11,7 @@
     "forfeitureRecipient": "0x7D8911eB1C72F0Ba29302bE30301B75Cec81F622"
   },
   "system": {
-    "sourceCommit": "4569aa6",
+    "sourceCommit": "ce917ef",
     "distributor": "MetroDistributorV1",
     "timersSeconds": {
       "unstakeDelay": 180,
@@ -24,46 +24,46 @@
     },
     "contracts": {
       "METRO": {
-        "address": "0x7751143DD518536672042F17618B8D3a6CF9AdA6",
-        "deployBlock": 68321721
+        "address": "0x25cCce79Da6012868102e67a33bED09813B5018f",
+        "deployBlock": 68547736
       },
       "xMETRO": {
-        "address": "0xa005a2accA95863086D64e0037511c747905B0b7",
-        "deployBlock": 68321732
+        "address": "0xd2929463Cf647ebFEBb8A1c4E8E1a501bB20D74c",
+        "deployBlock": 68547740
       },
       "ThorMigrationEscrow": {
-        "address": "0x810caD5Ef13443296478da048608F9D13AD2275b",
-        "deployBlock": 68321770
+        "address": "0xC4E6A187e570047006CC99afF14E94476Ce60383",
+        "deployBlock": 68547784
       },
       "MetroDistributorV1": {
-        "address": "0x9e2968Eec6b626420Cd690D3bD545529d5Ad8A6b",
-        "deployBlock": 68321966
+        "address": "0x8D7ECA46D15584a6C5E757545DA8adaF0c7070B9",
+        "deployBlock": 68548044
       },
       "XMetroDeFiAdapterProxy": {
-        "address": "0x064809A97DB7c430EB5148B4787e075D410E3022",
-        "deployBlock": 68321752
+        "address": "0x6599c91305b61B272742c9f8Bb75EdA6af21025f",
+        "deployBlock": 68547761
       },
       "XMetroDeFiAdapterImplementation": {
-        "address": "0x04F3300c6CcB1Fa9315772ABe291eE03592D0117",
-        "deployBlock": 68321742
+        "address": "0xe6f4247c88Ff2FDaDAEffd54f00b551269780C97",
+        "deployBlock": 68547752
       },
       "CommissionVault": {
-        "address": "0xc523fd1626216d2338b69f61839ce429e691c0b3",
-        "deployBlock": 68321939
+        "address": "0xce49a6043a5c7bb8f56c3f3c86bc3836981997be",
+        "deployBlock": 68548000
       },
       "RateLimitedForwarder": {
-        "address": "0x9d518a6EC93e5F9e85F5242FE43c02b62AE9d2B5",
-        "deployBlock": 68321987
+        "address": "0x778AE55406D69E8ebce1529fDA41AC8B42B4FD21",
+        "deployBlock": 68548077
       }
     },
     "migration": {
-      "startTime": 1796854959,
-      "deadlineThor": 1804630959,
-      "deadlineYThor": 1804630959,
-      "ratioThor": "392856954600000000",
-      "ratioYThor": "196428477300000000",
-      "capThor": "1000000000000000000000000",
-      "capYThor": "1000000000000000000000000",
+      "startTime": 1796900151,
+      "deadlineThor": 1804676151,
+      "deadlineYThor": 1804676151,
+      "ratioThor": "395455908526349352",
+      "ratioYThor": "196726809454754363",
+      "capThor": "80500000000000000000000000",
+      "capYThor": "9500000000000000000000000",
       "yThorRewardWeightBps": 20000
     },
     "commissionVault": {
@@ -79,8 +79,8 @@
     },
     "pools": {
       "METRO/USDC": {
-        "address": "0x479AF2b1EcbDf03d1d6faf821D5B10d630285d96",
-        "deployBlock": 68322105
+        "address": "0x659B07bA71BFCd380F324E0a0e804d8d0e1D4F89",
+        "deployBlock": 68548367
       }
     }
   },
@@ -286,6 +286,18 @@
       "pools.METRO/USDC": "0x7F83Af2AE4Af28b5d3DdB94fFcF79C35b8Edf07C",
       "sourceCommit": "3ae2c78",
       "contracts.MetroDistributorV1Buyback": "0x6A840e90320945b3b999a75A93B2c18EB552AF55"
+    },
+    "system-2026-12-10": {
+      "contracts.METRO": "0x7751143DD518536672042F17618B8D3a6CF9AdA6",
+      "contracts.xMETRO": "0xa005a2accA95863086D64e0037511c747905B0b7",
+      "contracts.ThorMigrationEscrow": "0x810caD5Ef13443296478da048608F9D13AD2275b",
+      "contracts.MetroDistributorV1": "0x9e2968Eec6b626420Cd690D3bD545529d5Ad8A6b",
+      "contracts.XMetroDeFiAdapterProxy": "0x064809A97DB7c430EB5148B4787e075D410E3022",
+      "contracts.XMetroDeFiAdapterImplementation": "0x04F3300c6CcB1Fa9315772ABe291eE03592D0117",
+      "contracts.CommissionVault": "0xc523fd1626216d2338b69f61839ce429e691c0b3",
+      "contracts.RateLimitedForwarder": "0x9d518a6EC93e5F9e85F5242FE43c02b62AE9d2B5",
+      "pools.METRO/USDC": "0x479AF2b1EcbDf03d1d6faf821D5B10d630285d96",
+      "sourceCommit": "4569aa6"
     }
   }
 }
