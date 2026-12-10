@@ -27,6 +27,8 @@ contract DistributorBuybackMainnetTest is MainnetForkBase {
     string private constant FIXTURE =
         "integration/testing/ethereum-fork/evidence/2026-09-29-eth26077998-01/oneinch-gas-proxy-five-routes.json";
     address private constant RECEIVER = 0x2169b1ec8eF2B10FBcE8ca50d064B6F64D3dfDb0;
+    address private constant UNISWAP_V4_POOL_MANAGER = 0x000000000004444c5dc75cB358380D2e3dE08A90;
+    bytes4 private constant POOL_MANAGER_UNLOCK = 0x48c89491;
     uint256 private constant WBTC_ROUTE = 1;
     uint256 private constant AMOUNT_IN = 100e6;
 
@@ -97,6 +99,7 @@ contract DistributorBuybackMainnetTest is MainnetForkBase {
         uint256 recipientBefore = IERC20(WBTC).balanceOf(recipient);
         uint256 minReturn = _minReturn();
 
+        vm.expectCall(UNISWAP_V4_POOL_MANAGER, abi.encodeWithSelector(POOL_MANAGER_UNLOCK));
         vm.expectEmit(true, false, false, false, address(distributor));
         emit MetroDistributorBase.BuybackExecuted(recipient, AMOUNT_IN, 0);
         vm.prank(operator);
