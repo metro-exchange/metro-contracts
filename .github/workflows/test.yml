@@ -87,6 +87,7 @@ jobs:
             src/MetroDistributorV1.sol \
             src/MetroDistributorV2.sol \
             script/DeployMetroDistributor.s.sol \
+            script/DeploySwapExecutor.s.sol \
             test/mocks/MockRateLimitedForwarder.sol \
             test/mocks/MetroDistributorFixture.sol \
             test/unit/MetroDistributorV1.t.sol \
@@ -120,7 +121,7 @@ jobs:
 
       - name: Check MetroDistributor ABI exports
         run: |
-          for contract in MetroDistributorV1 MetroDistributorV2; do
+          for contract in MetroDistributorV1 MetroDistributorV2 SwapExecutor; do
             diff <(FOUNDRY_PROFILE=regression forge inspect "$contract" abi --json | jq -S .) \
               <(jq -S . "integration/abi/$contract.json")
           done

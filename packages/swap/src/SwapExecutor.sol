@@ -3,6 +3,11 @@ pragma solidity ^0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step.sol";
+import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
+
+import {ISwapExecutor} from "./ISwapExecutor.sol";
 
 interface IUniswapV2Router02 {
     function swapExactTokensForTokens(
@@ -31,11 +36,14 @@ interface IOneInchAggregationRouterV6 {
         returns (uint256 returnAmount, uint256 spentAmount);
 }
 
-library SwapExecutor {
+contract SwapExecutor is ISwapExecutor, Ownable2Step, ReentrancyGuardTransient {
     using SafeERC20 for IERC20;
 
+    error UnauthorizedCaller();
+    error InvalidCaller();
     error InvalidSwapRequest();
     error RouterNotSet();
+    error RouterNotContract();
     error SwapAccountingMismatch();
     error SlippageExceeded();
 
@@ -52,6 +60,20 @@ library SwapExecutor {
     bytes32 private constant SWAP_DATA_DOMAIN = keccak256("XMETRO_SWAP_V2");
     uint256 private constant ONEINCH_FORBIDDEN_FLAGS = 7;
 
+    mapping(address => bool) public callers;
+    address public routerV2;
+    address public oneInchRouter;
+
+    event CallerUpdated(address indexed caller, bool allowed);
+    event RoutersUpdated(address indexed routerV2, address indexed oneInchRouter);
+    event Swapped(
+        address indexed caller, IERC20 indexed tokenIn, IERC20 indexed tokenOut, uint256 amountIn, uint256 amountOut
+    );
+
+    constructor(address owner_, address routerV2_, address oneInchRouter_) Ownable(owner_) {
+        _setRouters(routerV2_, oneInchRouter_);
+    }
+
     modifier withAllowance(IERC20 token, address router, uint256 amount) {
         if (router == address(0)) revert RouterNotSet();
         token.forceApprove(router, amount);
@@ -59,29 +81,58 @@ library SwapExecutor {
         token.forceApprove(router, 0);
     }
 
-    function swapExactIn(Request memory request, address routerV2, address oneInchRouter, bytes calldata swapData)
-        internal
-        returns (uint256 amountOut)
-    {
+    function setCaller(address caller, bool allowed) external onlyOwner {
+        if (caller == address(0)) revert InvalidCaller();
+        callers[caller] = allowed;
+        emit CallerUpdated(caller, allowed);
+    }
+
+    function setRouters(address routerV2_, address oneInchRouter_) external onlyOwner {
+        _setRouters(routerV2_, oneInchRouter_);
+    }
+
+    function swap(
+        IERC20 tokenIn,
+        IERC20 tokenOut,
+        uint256 amountIn,
+        uint256 minAmountOut,
+        uint256 deadline,
+        bytes calldata swapData
+    ) external nonReentrant returns (uint256 amountOut) {
+        if (!callers[msg.sender]) revert UnauthorizedCaller();
         (bytes32 domain, uint8 dexType, uint256 maxIn, bytes memory routeData) =
             abi.decode(swapData, (bytes32, uint8, uint256, bytes));
         if (
-            domain != SWAP_DATA_DOMAIN || request.amountIn > maxIn || request.minAmountOut == 0
-                || request.deadline <= block.timestamp
+            domain != SWAP_DATA_DOMAIN || amountIn == 0 || amountIn > maxIn || minAmountOut == 0
+                || deadline <= block.timestamp
         ) revert InvalidSwapRequest();
 
-        uint256 inBefore = request.tokenIn.balanceOf(address(this));
-        uint256 outBefore = request.tokenOut.balanceOf(address(this));
+        Request memory request = Request(tokenIn, tokenOut, amountIn, minAmountOut, deadline);
+        uint256 outBefore = tokenOut.balanceOf(address(this));
+        tokenIn.safeTransferFrom(msg.sender, address(this), amountIn);
+        uint256 inBefore = tokenIn.balanceOf(address(this));
         uint256 reported;
         if (dexType == DEX_V2) reported = _swapV2(request, routerV2, routeData);
         else if (dexType == DEX_ONEINCH) reported = _swapOneInch(request, oneInchRouter, routeData);
         else revert InvalidSwapRequest();
 
-        amountOut = request.tokenOut.balanceOf(address(this)) - outBefore;
-        if (inBefore - request.tokenIn.balanceOf(address(this)) != request.amountIn || reported != amountOut) {
+        amountOut = tokenOut.balanceOf(address(this)) - outBefore;
+        if (inBefore - tokenIn.balanceOf(address(this)) != amountIn || reported != amountOut) {
             revert SwapAccountingMismatch();
         }
-        if (amountOut < request.minAmountOut) revert SlippageExceeded();
+        if (amountOut < minAmountOut) revert SlippageExceeded();
+        tokenOut.safeTransfer(msg.sender, amountOut);
+        emit Swapped(msg.sender, tokenIn, tokenOut, amountIn, amountOut);
+    }
+
+    function _setRouters(address routerV2_, address oneInchRouter_) private {
+        if (
+            (routerV2_ != address(0) && routerV2_.code.length == 0)
+                || (oneInchRouter_ != address(0) && oneInchRouter_.code.length == 0)
+        ) revert RouterNotContract();
+        routerV2 = routerV2_;
+        oneInchRouter = oneInchRouter_;
+        emit RoutersUpdated(routerV2_, oneInchRouter_);
     }
 
     function _swapV2(Request memory request, address router, bytes memory routeData)

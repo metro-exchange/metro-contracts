@@ -10,21 +10,12 @@ import {MockOneInchExecutor, MockOneInchRouter} from "./mocks/MockOneInchRouter.
 import {MockUniswapV2Router} from "./mocks/MockUniswapV2Router.sol";
 import {SwapData} from "./SwapData.sol";
 
-contract SwapExecutorHarness {
-    function swap(SwapExecutor.Request memory request, address routerV2, address oneInchRouter, bytes calldata swapData)
-        external
-        returns (uint256)
-    {
-        return SwapExecutor.swapExactIn(request, routerV2, oneInchRouter, swapData);
-    }
-}
-
 contract SwapExecutorTest is Test {
     uint256 internal constant AMOUNT = 100e6;
 
     ERC20Mock internal tokenIn;
     ERC20Mock internal tokenOut;
-    SwapExecutorHarness internal harness;
+    SwapExecutor internal swapper;
     MockUniswapV2Router internal routerV2;
     MockOneInchRouter internal oneInch;
     address internal executor;
@@ -33,37 +24,33 @@ contract SwapExecutorTest is Test {
     function setUp() public {
         tokenIn = new ERC20Mock();
         tokenOut = new ERC20Mock();
-        harness = new SwapExecutorHarness();
         routerV2 = new MockUniswapV2Router();
         routerV2.setOutPerIn(2);
         oneInch = new MockOneInchRouter();
         executor = address(new MockOneInchExecutor());
-        tokenIn.mint(address(harness), AMOUNT);
+        swapper = new SwapExecutor(address(this), address(routerV2), address(oneInch));
+        swapper.setCaller(address(this), true);
+        tokenIn.mint(address(this), AMOUNT);
+        tokenIn.approve(address(swapper), AMOUNT);
         tokenOut.mint(address(routerV2), 10 * AMOUNT);
         tokenOut.mint(address(oneInch), 10 * AMOUNT);
     }
 
-    function _request(uint256 minOut) internal view returns (SwapExecutor.Request memory) {
-        return SwapExecutor.Request({
-            tokenIn: IERC20(address(tokenIn)),
-            tokenOut: IERC20(address(tokenOut)),
-            amountIn: AMOUNT,
-            minAmountOut: minOut,
-            deadline: block.timestamp + 300
-        });
+    function _swap(uint256 minOut, uint256 deadline, bytes memory data) internal returns (uint256) {
+        return swapper.swap(IERC20(address(tokenIn)), IERC20(address(tokenOut)), AMOUNT, minOut, deadline, data);
     }
 
-    function _swap(SwapExecutor.Request memory request, bytes memory data) internal returns (uint256) {
-        return harness.swap(request, address(routerV2), address(oneInch), data);
+    function _swap(uint256 minOut, bytes memory data) internal returns (uint256) {
+        return _swap(minOut, block.timestamp + 300, data);
     }
 
-    function _expectRevert(bytes4 reason, SwapExecutor.Request memory request, bytes memory data) internal {
+    function _expectRevert(bytes4 reason, uint256 minOut, bytes memory data) internal {
         vm.expectRevert(reason);
-        harness.swap(request, address(routerV2), address(oneInch), data);
+        _swap(minOut, data);
     }
 
     function _expectInvalid(bytes memory data) internal {
-        _expectRevert(SwapExecutor.InvalidSwapRequest.selector, _request(1), data);
+        _expectRevert(SwapExecutor.InvalidSwapRequest.selector, 1, data);
     }
 
     function _v2Data() internal view returns (bytes memory) {
@@ -75,7 +62,7 @@ contract SwapExecutorTest is Test {
             srcToken: IERC20(address(tokenIn)),
             dstToken: IERC20(address(tokenOut)),
             srcReceiver: payable(executor),
-            dstReceiver: payable(address(harness)),
+            dstReceiver: payable(address(swapper)),
             amount: AMOUNT,
             minReturnAmount: minReturn,
             flags: 0
@@ -94,23 +81,72 @@ contract SwapExecutorTest is Test {
         return SwapData.oneInch(_swapCall(executor, desc, hex"01"), AMOUNT);
     }
 
-    function test_V2RouteSwapsAndClearsAllowance() public {
-        assertEq(_swap(_request(2 * AMOUNT), _v2Data()), 2 * AMOUNT);
-        assertEq(tokenOut.balanceOf(address(harness)), 2 * AMOUNT);
-        assertEq(tokenIn.balanceOf(address(harness)), 0);
-        assertEq(tokenIn.allowance(address(harness), address(routerV2)), 0);
+    function _assertSwapped(address router, uint256 amountOut) internal view {
+        assertEq(tokenOut.balanceOf(address(this)), amountOut);
+        assertEq(tokenIn.balanceOf(address(this)), 0);
+        assertEq(tokenIn.balanceOf(address(swapper)), 0);
+        assertEq(tokenOut.balanceOf(address(swapper)), 0);
+        assertEq(tokenIn.allowance(address(swapper), router), 0);
+        assertEq(tokenIn.allowance(address(this), address(swapper)), 0);
     }
 
-    function test_OneInchRouteSwapsAndClearsAllowance() public {
-        assertEq(_swap(_request(AMOUNT), _oneInchData(_desc(AMOUNT))), AMOUNT);
-        assertEq(tokenOut.balanceOf(address(harness)), AMOUNT);
-        assertEq(tokenIn.balanceOf(address(harness)), 0);
-        assertEq(tokenIn.allowance(address(harness), address(oneInch)), 0);
+    function test_V2RouteSwapsAndReturnsOutputToCaller() public {
+        vm.expectEmit(address(swapper));
+        emit SwapExecutor.Swapped(
+            address(this), IERC20(address(tokenIn)), IERC20(address(tokenOut)), AMOUNT, 2 * AMOUNT
+        );
+        assertEq(_swap(2 * AMOUNT, _v2Data()), 2 * AMOUNT);
+        _assertSwapped(address(routerV2), 2 * AMOUNT);
+    }
+
+    function test_OneInchRouteSwapsAndReturnsOutputToCaller() public {
+        assertEq(_swap(AMOUNT, _oneInchData(_desc(AMOUNT))), AMOUNT);
+        _assertSwapped(address(oneInch), AMOUNT);
     }
 
     function test_OutputAlreadyHeldIsNotCounted() public {
-        tokenOut.mint(address(harness), 7);
-        assertEq(_swap(_request(1), _v2Data()), 2 * AMOUNT);
+        tokenOut.mint(address(swapper), 7);
+        assertEq(_swap(1, _v2Data()), 2 * AMOUNT);
+        assertEq(tokenOut.balanceOf(address(swapper)), 7);
+    }
+
+    function test_OnlyWhitelistedCallersSwap() public {
+        tokenIn.mint(outsider, AMOUNT);
+        vm.startPrank(outsider);
+        tokenIn.approve(address(swapper), AMOUNT);
+        vm.expectRevert(SwapExecutor.UnauthorizedCaller.selector);
+        _swap(1, _v2Data());
+        vm.stopPrank();
+
+        vm.expectEmit(address(swapper));
+        emit SwapExecutor.CallerUpdated(address(this), false);
+        swapper.setCaller(address(this), false);
+        _expectRevert(SwapExecutor.UnauthorizedCaller.selector, 1, _v2Data());
+
+        vm.expectRevert(SwapExecutor.InvalidCaller.selector);
+        swapper.setCaller(address(0), true);
+        vm.prank(outsider);
+        vm.expectRevert(abi.encodeWithSignature("OwnableUnauthorizedAccount(address)", outsider));
+        swapper.setCaller(outsider, true);
+    }
+
+    function test_SetRoutersRequiresOwnerAndCode() public {
+        vm.prank(outsider);
+        vm.expectRevert(abi.encodeWithSignature("OwnableUnauthorizedAccount(address)", outsider));
+        swapper.setRouters(address(0), address(0));
+
+        vm.expectRevert(SwapExecutor.RouterNotContract.selector);
+        swapper.setRouters(outsider, address(oneInch));
+        vm.expectRevert(SwapExecutor.RouterNotContract.selector);
+        swapper.setRouters(address(routerV2), outsider);
+        vm.expectRevert(SwapExecutor.RouterNotContract.selector);
+        new SwapExecutor(address(this), outsider, address(0));
+
+        vm.expectEmit(address(swapper));
+        emit SwapExecutor.RoutersUpdated(address(0), address(oneInch));
+        swapper.setRouters(address(0), address(oneInch));
+        assertEq(swapper.routerV2(), address(0));
+        assertEq(swapper.oneInchRouter(), address(oneInch));
     }
 
     function test_EnvelopeChecks() public {
@@ -119,19 +155,20 @@ contract SwapExecutorTest is Test {
         _expectInvalid(abi.encode(SwapData.DOMAIN, uint8(1), AMOUNT, abi.encode(path)));
         _expectInvalid(abi.encode(SwapData.DOMAIN, uint8(3), AMOUNT, abi.encode(path)));
         _expectInvalid(SwapData.v2(path, AMOUNT - 1));
-        _expectRevert(SwapExecutor.InvalidSwapRequest.selector, _request(0), _v2Data());
+        _expectRevert(SwapExecutor.InvalidSwapRequest.selector, 0, _v2Data());
 
-        SwapExecutor.Request memory expired = _request(1);
-        expired.deadline = block.timestamp;
-        _expectRevert(SwapExecutor.InvalidSwapRequest.selector, expired, _v2Data());
-        _expectRevert(SwapExecutor.InvalidSwapRequest.selector, expired, _oneInchData(_desc(1)));
+        vm.expectRevert(SwapExecutor.InvalidSwapRequest.selector);
+        swapper.swap(IERC20(address(tokenIn)), IERC20(address(tokenOut)), 0, 1, block.timestamp + 300, _v2Data());
+        vm.expectRevert(SwapExecutor.InvalidSwapRequest.selector);
+        _swap(1, block.timestamp, _v2Data());
+        vm.expectRevert(SwapExecutor.InvalidSwapRequest.selector);
+        _swap(1, block.timestamp, _oneInchData(_desc(1)));
     }
 
     function test_UnsetRouterReverts() public {
-        vm.expectRevert(SwapExecutor.RouterNotSet.selector);
-        harness.swap(_request(1), address(0), address(oneInch), _v2Data());
-        vm.expectRevert(SwapExecutor.RouterNotSet.selector);
-        harness.swap(_request(1), address(routerV2), address(0), _oneInchData(_desc(1)));
+        swapper.setRouters(address(0), address(0));
+        _expectRevert(SwapExecutor.RouterNotSet.selector, 1, _v2Data());
+        _expectRevert(SwapExecutor.RouterNotSet.selector, 1, _oneInchData(_desc(1)));
     }
 
     function test_V2PathChecks() public {
@@ -162,7 +199,7 @@ contract SwapExecutorTest is Test {
         desc = _desc(1);
         desc.amount = AMOUNT - 1;
         _expectInvalid(_oneInchData(desc));
-        _expectRevert(SwapExecutor.InvalidSwapRequest.selector, _request(2), _oneInchData(_desc(1)));
+        _expectRevert(SwapExecutor.InvalidSwapRequest.selector, 2, _oneInchData(_desc(1)));
         for (uint256 flag = 1; flag <= 4; flag <<= 1) {
             desc = _desc(1);
             desc.flags = flag;
@@ -176,16 +213,16 @@ contract SwapExecutorTest is Test {
     }
 
     function test_SlippageAndAccountingFailures() public {
-        _expectRevert(SwapExecutor.SlippageExceeded.selector, _request(2 * AMOUNT + 1), _v2Data());
+        _expectRevert(SwapExecutor.SlippageExceeded.selector, 2 * AMOUNT + 1, _v2Data());
 
         routerV2.setMisreport(true);
-        _expectRevert(SwapExecutor.SwapAccountingMismatch.selector, _request(1), _v2Data());
+        _expectRevert(SwapExecutor.SwapAccountingMismatch.selector, 1, _v2Data());
         routerV2.setMisreport(false);
 
         routerV2.setUnderspend(true);
-        _expectRevert(SwapExecutor.SwapAccountingMismatch.selector, _request(1), _v2Data());
+        _expectRevert(SwapExecutor.SwapAccountingMismatch.selector, 1, _v2Data());
 
         oneInch.setMisreport(true);
-        _expectRevert(SwapExecutor.SwapAccountingMismatch.selector, _request(1), _oneInchData(_desc(1)));
+        _expectRevert(SwapExecutor.SwapAccountingMismatch.selector, 1, _oneInchData(_desc(1)));
     }
 }

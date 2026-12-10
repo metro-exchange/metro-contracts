@@ -10,6 +10,7 @@ import {MetroDistributorFixture} from "../mocks/MetroDistributorFixture.sol";
 import {MockCommissionVault} from "../mocks/MockCommissionVault.sol";
 import {MockUniswapV2Router} from "@metro/swap/test/mocks/MockUniswapV2Router.sol";
 import {SwapData} from "@metro/swap/test/SwapData.sol";
+import {SwapExecutor} from "@metro/swap/src/SwapExecutor.sol";
 
 contract MetroDistributorV2Test is MetroDistributorFixture {
     address internal constant DEAD = 0x000000000000000000000000000000000000dEaD;
@@ -87,7 +88,9 @@ contract MetroDistributorV2Test is MetroDistributorFixture {
 
     function test_BuybackDisabledKeepsExistingPendingBuyable() public {
         MockUniswapV2Router router = new MockUniswapV2Router();
-        distributor.setRouters(address(router), address(0));
+        SwapExecutor swapper = new SwapExecutor(address(this), address(router), address(0));
+        swapper.setCaller(address(distributor), true);
+        distributor.setSwapExecutor(address(swapper));
         metro.mint(address(router), 1_000 ether);
         usdc.mint(address(distributor), 100e6);
         vm.prank(operator);

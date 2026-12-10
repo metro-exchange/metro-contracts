@@ -67,9 +67,10 @@ contract DistributorBuybackMainnetTest is MainnetForkBase {
         private
         returns (MetroDistributorBase distributor)
     {
-        deployCodeTo(artifact, constructorArgs, RECEIVER);
-        distributor = MetroDistributorBase(RECEIVER);
-        distributor.setRouters(V2_ROUTER, ONEINCH_ROUTER);
+        distributor = MetroDistributorBase(deployCode(artifact, constructorArgs));
+        deployCodeTo("SwapExecutor.sol:SwapExecutor", abi.encode(address(this), V2_ROUTER, ONEINCH_ROUTER), RECEIVER);
+        SwapExecutor(RECEIVER).setCaller(address(distributor), true);
+        distributor.setSwapExecutor(RECEIVER);
         distributor.setOperator(operator, true);
         vm.prank(USDC_HOLDER);
         IERC20(USDC).transfer(address(distributor), 1_000e6);
@@ -96,16 +97,19 @@ contract DistributorBuybackMainnetTest is MainnetForkBase {
         uint256 recipientBefore = IERC20(WBTC).balanceOf(recipient);
         uint256 minReturn = _minReturn();
 
-        vm.expectEmit(true, false, false, false, RECEIVER);
+        vm.expectEmit(true, false, false, false, address(distributor));
         emit MetroDistributorBase.BuybackExecuted(recipient, AMOUNT_IN, 0);
         vm.prank(operator);
         uint256 metroOut = distributor.buyback(AMOUNT_IN, minReturn, block.timestamp + 300, _swapData());
 
         assertGe(metroOut, minReturn);
         assertEq(IERC20(WBTC).balanceOf(recipient) - recipientBefore, metroOut);
+        assertEq(IERC20(WBTC).balanceOf(address(distributor)), 0);
         assertEq(IERC20(WBTC).balanceOf(RECEIVER), 0);
         assertEq(distributor.pendingBuyback(), pendingBefore - AMOUNT_IN);
-        assertEq(IERC20(USDC).balanceOf(RECEIVER), pendingBefore - AMOUNT_IN);
+        assertEq(IERC20(USDC).balanceOf(address(distributor)), pendingBefore - AMOUNT_IN);
+        assertEq(IERC20(USDC).balanceOf(RECEIVER), 0);
+        assertEq(IERC20(USDC).allowance(address(distributor), RECEIVER), 0);
         assertEq(IERC20(USDC).allowance(RECEIVER, ONEINCH_ROUTER), 0);
     }
 
@@ -119,7 +123,7 @@ contract DistributorBuybackMainnetTest is MainnetForkBase {
     function test_V2BuysBackThroughRealOneInchAndSendsToBurnAddress() public {
         MetroDistributorBase distributor = _deployV2();
         assertEq(distributor.pendingBuyback(), 2 * AMOUNT_IN);
-        _buybackThroughOneInch(distributor, MetroDistributorV2(RECEIVER).burnAddress());
+        _buybackThroughOneInch(distributor, MetroDistributorV2(address(distributor)).burnAddress());
     }
 
     function test_MinOutAboveCalldataMinReturnRevertsWithStateUnchanged() public {
@@ -130,7 +134,7 @@ contract DistributorBuybackMainnetTest is MainnetForkBase {
         vm.expectRevert(SwapExecutor.InvalidSwapRequest.selector);
         distributor.buyback(AMOUNT_IN, minReturn + 1, block.timestamp + 300, swapData);
         assertEq(distributor.pendingBuyback(), AMOUNT_IN);
-        assertEq(IERC20(USDC).balanceOf(RECEIVER), AMOUNT_IN);
+        assertEq(IERC20(USDC).balanceOf(address(distributor)), AMOUNT_IN);
         assertEq(IERC20(WBTC).balanceOf(polVault), 0);
     }
 }

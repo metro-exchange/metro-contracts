@@ -1,34 +1,43 @@
-# Swap library
+# Swap executor
 
-`src/SwapExecutor.sol` is an internal Solidity library for exact-input swaps through a Uniswap V2 router or the 1inch v6 aggregation router. The calling contract holds the input token; the library is compiled into it, so there is nothing to deploy.
+`src/SwapExecutor.sol` is a deployed contract that runs exact-input swaps through a Uniswap V2 router or the 1inch v6 aggregation router for a whitelist of caller contracts. Consumers hold only its address, so the swap logic (routes, price checks) can be replaced by deploying a new executor and pointing the consumer at it; the consumer itself is not redeployed.
 
 ```solidity
-uint256 amountOut = SwapExecutor.swapExactIn(
-    SwapExecutor.Request({tokenIn: usdc, tokenOut: metro, amountIn: amountIn, minAmountOut: minOut, deadline: deadline}),
-    routerV2,
-    oneInchRouter,
-    swapData
-);
+usdc.forceApprove(address(executor), amountIn);
+uint256 amountOut = executor.swap(usdc, metro, amountIn, minOut, deadline, swapData);
 ```
+
+`swap` pulls `amountIn` of `tokenIn` from the caller, swaps, and sends the measured `tokenOut` gain back to the caller. The executor holds no tokens between calls. Consumers import `src/ISwapExecutor.sol`.
+
+Owner functions (`Ownable2Step`):
+
+| Function | Effect |
+| --- | --- |
+| `setCaller(caller, allowed)` | Adds or removes a contract from the whitelist. `swap` reverts with `UnauthorizedCaller` for any other sender. |
+| `setRouters(routerV2, oneInchRouter)` | Each must be `address(0)` (route disabled) or a contract (`RouterNotContract`). Also set in the constructor. |
 
 `swapData = abi.encode(bytes32 keccak256("XMETRO_SWAP_V2"), uint8 dexType, uint256 maxIn, bytes routeData)`, the same envelope `XMetroDeFiAdapter` accepts.
 
 | `dexType` | `routeData` | Checks |
 | --- | --- | --- |
 | `0` | `abi.encode(address[] path)` | at least two hops, starts with `tokenIn`, ends with `tokenOut` |
-| `2` | 1inch v6 `swap` calldata (selector `0x07ed2379`) | `srcToken`, `dstToken`, `dstReceiver == address(this)`, `amount == amountIn`, `minReturnAmount >= minAmountOut`, `flags & 7 == 0`, executor and `srcReceiver` have code, executor data is not empty |
+| `2` | 1inch v6 `swap` calldata (selector `0x07ed2379`) | `srcToken`, `dstToken`, `dstReceiver == address(executor)`, `amount == amountIn`, `minReturnAmount >= minAmountOut`, `flags & 7 == 0`, 1inch executor and `srcReceiver` have code, executor data is not empty |
 
-Every call also requires `amountIn <= maxIn`, a nonzero `minAmountOut` and a `deadline` later than the block timestamp. The library approves the router for exactly `amountIn` and clears the allowance afterwards. It reverts unless the caller's `tokenIn` balance dropped by exactly `amountIn`, the `tokenOut` balance gain equals the router-reported amount, and that gain is at least `minAmountOut`.
+Every call also requires a nonzero `amountIn`, `amountIn <= maxIn`, a nonzero `minAmountOut` and a `deadline` later than the block timestamp. The executor approves the router for exactly `amountIn` and clears the allowance afterwards. It reverts unless its `tokenIn` balance dropped by exactly `amountIn`, the `tokenOut` balance gain equals the router-reported amount, and that gain is at least `minAmountOut`. `swap` is `nonReentrant` and emits `Swapped(caller, tokenIn, tokenOut, amountIn, amountOut)`.
 
-Errors: `InvalidSwapRequest`, `RouterNotSet` (the selected router is the zero address), `SwapAccountingMismatch`, `SlippageExceeded`.
+Errors: `UnauthorizedCaller`, `InvalidCaller`, `InvalidSwapRequest`, `RouterNotSet` (the selected router is the zero address), `RouterNotContract`, `SwapAccountingMismatch`, `SlippageExceeded`.
 
-The library does not check who calls it or whether the routers are trusted. The consumer owns access control and router configuration.
+The executor does not restrict token pairs: a whitelisted caller can swap any token it approves. A consumer should check its own `tokenOut` balance gain against its minimum, as `MetroDistributorBase.buyback` does, so that a replaced executor cannot deliver less.
 
 ## Consumers
 
-- `packages/xmetro/src/MetroDistributorBase.sol` (`buyback`), through the remapping `@metro/swap/=../swap/` and `allow_paths = ["../swap"]` in `packages/xmetro/foundry.toml`.
+- `packages/xmetro/src/MetroDistributorBase.sol` (`buyback`, executor set with `setSwapExecutor`), through the remapping `@metro/swap/=../swap/` and `allow_paths = ["../swap"]` in `packages/xmetro/foundry.toml`.
 
 `XMetroDeFiAdapter` is audited and keeps its own copy of this logic.
+
+## Deployment
+
+`packages/xmetro/script/DeploySwapExecutor.s.sol` (env block `DeploySwapExecutor` in `packages/xmetro/.env.example`) deploys the executor with its owner and routers and writes `deployments/<chainId>/swap-executor.json`. The owner then calls `setCaller(consumer, true)` for each consumer.
 
 ## Tests
 

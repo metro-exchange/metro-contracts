@@ -44,7 +44,9 @@ Owners do not automatically receive these business permissions. `true` grants an
 | MetroDistributor V1/V2 owner | `setOperator`; `setCommissionVault`; `setMaxCommissionSplitBps`; `rescueTokens` | Same rules as RewardDistributor. |
 | MetroDistributor V1/V2 owner | `setForwarder(forwarder)` | `address(0)` skips the pull; otherwise `forwarder.token()` must equal the reward USDC. |
 | MetroDistributor V1/V2 owner | `setTreasury(treasury)` | Nonzero treasury recipient. |
-| MetroDistributor V1/V2 owner | `setRouters(routerV2,oneInchRouter)` | Buyback routers: Uniswap V2 router and 1inch v6 router. Each must be `address(0)` (route disabled) or a contract. |
+| MetroDistributor V1/V2 owner | `setSwapExecutor(executor)` | The deployed `SwapExecutor` that `buyback` swaps through. `address(0)` disables buybacks; otherwise the address must be a contract. The executor owner must also allow the distributor with `setCaller`. |
+| SwapExecutor owner | `setCaller(caller,allowed)` | Whitelist of contracts allowed to call `swap`. |
+| SwapExecutor owner | `setRouters(routerV2,oneInchRouter)` | Uniswap V2 router and 1inch v6 router. Each must be `address(0)` (route disabled) or a contract. |
 | MetroDistributor V1 owner | `setPolVault(vault)` | Nonzero POL vault recipient. |
 | MetroDistributor V2 owner | `setBucketBps(stakers,treasury,buyback)` | Must sum to exactly `10,000`. |
 | MetroDistributor V2 owner | `setBurnAddress(burnAddress)` | Nonzero recipient of bought METRO; defaults to `0x000000000000000000000000000000000000dEaD`. |
@@ -80,11 +82,12 @@ buyback(uint256 amountIn, uint256 minMetroOut, uint256 deadline, bytes swapData)
 ```
 
 - `amountIn` must be nonzero and at most `pendingBuyback()`; a backlog can be bought in several smaller calls. `minMetroOut` must be nonzero and `deadline` must be later than the block timestamp.
-- `swapData = abi.encode(bytes32 keccak256("XMETRO_SWAP_V2"), uint8 dexType, uint256 maxIn, bytes routeData)`, the Adapter's swap envelope; `maxIn` must be at least `amountIn`. The distributor decodes, validates and executes it through the `SwapExecutor` library in `packages/swap`, which declares the swap errors named below.
-- `dexType = 0`: `routeData = abi.encode(address[] path)` for `routerV2`, starting with the reward USDC and ending with METRO. dex-v3 `encodeUniswapV2SwapData({ path, maxRewardIn: amountIn })` produces this.
-- `dexType = 2`: `routeData` is 1inch v6 `swap` calldata (selector `0x07ed2379`) with `srcToken` USDC, `dstToken` METRO, `dstReceiver` the distributor, `amount == amountIn`, `minReturnAmount >= minMetroOut`, no `flags & 7`, and an executor and `srcReceiver` that have code.
-- Any other `dexType` (including `1`, V3) reverts with `InvalidSwapRequest`; an unset router reverts with `RouterNotSet`.
-- The distributor approves exactly `amountIn`, clears the allowance after the swap, requires its USDC balance to drop by exactly `amountIn` and its METRO gain to equal the router-reported amount (`SwapAccountingMismatch`) and to be at least `minMetroOut` (`SlippageExceeded`).
+- `swapData = abi.encode(bytes32 keccak256("XMETRO_SWAP_V2"), uint8 dexType, uint256 maxIn, bytes routeData)`, the Adapter's swap envelope; `maxIn` must be at least `amountIn`. The distributor forwards it to `swapExecutor()`, a separately deployed `SwapExecutor` contract (`packages/swap`), which decodes, validates and executes it and declares the swap errors named below. The owner replaces the swap logic with `setSwapExecutor` without redeploying the distributor.
+- `dexType = 0`: `routeData = abi.encode(address[] path)` for the executor's `routerV2`, starting with the reward USDC and ending with METRO. dex-v3 `encodeUniswapV2SwapData({ path, maxRewardIn: amountIn })` produces this.
+- `dexType = 2`: `routeData` is 1inch v6 `swap` calldata (selector `0x07ed2379`) with `srcToken` USDC, `dstToken` METRO, `dstReceiver` the SwapExecutor (read `swapExecutor()` on the distributor), `amount == amountIn`, `minReturnAmount >= minMetroOut`, no `flags & 7`, and an executor and `srcReceiver` that have code.
+- Any other `dexType` (including `1`, V3) reverts with `InvalidSwapRequest`; an unset router reverts with `RouterNotSet`. An unset executor reverts with `SwapExecutorNotSet`; a distributor missing from the executor whitelist reverts with `UnauthorizedCaller`.
+- The distributor approves the executor for exactly `amountIn` and clears the allowance after the call. The executor pulls `amountIn`, approves the router for exactly that amount and clears it afterwards, requires its USDC balance to drop by exactly `amountIn` and its METRO gain to equal the router-reported amount (`SwapAccountingMismatch`) and to be at least `minMetroOut` (`SlippageExceeded`), then returns the METRO to the distributor.
+- The distributor measures its own METRO balance gain and reverts with its own `SlippageExceeded` when the gain is below `minMetroOut`, so a replaced executor cannot deliver less than the operator asked for.
 - The METRO goes to `polVault` (V1) or `burnAddress` (V2), read when `buyback` runs, and the call emits `BuybackExecuted(recipient,usdcIn,metroOut)`.
 
 A failed or unavailable swap never blocks `distribute`; the set-aside USDC keeps accruing. `rescueTokens` on the reward USDC lowers `pendingBuyback` to the remaining balance, which is also the owner's way to withdraw set-aside USDC.
@@ -93,7 +96,7 @@ Events per `distribute`, in order: `ForwarderPulled(forwarder,amount)`, `Commiss
 
 `ForwarderPulled.amount` is the USDC the distributor received during its own `tryForward()` call. `tryForward()` is permissionless on the forwarder, so USDC forwarded by another caller arrives without this event; indexers should take run totals from `Distributed.grossAmount`. If the forwarder's `recipient` is not the distributor, nothing is received and no `ForwarderPulled` is emitted.
 
-Deployment: `script/DeployMetroDistributor.s.sol` (env block `DeployMetroDistributor` in `.env.example`) deploys V1 or V2, sets the forwarder, the buyback routers (`DISTRIBUTOR_ROUTER_V2`, `DISTRIBUTOR_ONEINCH_ROUTER`, zero by default) and operators, nominates the owner and writes `deployments/<chainId>/metro-distributor-v<N>.json`. `plannedCommissionVault` and `plannedMaxCommissionSplitBps` in that file are the script inputs; they take effect only when the owner batch below runs.
+Deployment: `script/DeployMetroDistributor.s.sol` (env block `DeployMetroDistributor` in `.env.example`) deploys V1 or V2, sets the forwarder, the swap executor (`DISTRIBUTOR_SWAP_EXECUTOR`, zero by default) and operators, nominates the owner and writes `deployments/<chainId>/metro-distributor-v<N>.json`. `plannedCommissionVault` and `plannedMaxCommissionSplitBps` in that file are the script inputs; they take effect only when the owner batch below runs.
 
 ```bash
 FOUNDRY_PROFILE=deploy forge script script/DeployMetroDistributor.s.sol:DeployMetroDistributor --rpc-url "$ETH_RPC_URL" --broadcast
@@ -107,6 +110,7 @@ The owner Safe then sends, in order:
 4. `distributor.setMaxCommissionSplitBps(bps)`
 5. `xMETRO.setRewardDistributor(distributor)`
 6. `forwarder.setRecipient(distributor)` (sent by the forwarder's owner)
+7. `SwapExecutor.setCaller(distributor, true)` (sent by the executor's owner; the executor is deployed first with `script/DeploySwapExecutor.s.sol`, env block `DeploySwapExecutor`)
 
 ## Exit forfeiture recipient
 

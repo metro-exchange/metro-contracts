@@ -185,19 +185,6 @@
   },
   {
     "type": "function",
-    "name": "oneInchRouter",
-    "inputs": [],
-    "outputs": [
-      {
-        "name": "",
-        "type": "address",
-        "internalType": "address"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
     "name": "operators",
     "inputs": [
       {
@@ -312,19 +299,6 @@
   },
   {
     "type": "function",
-    "name": "routerV2",
-    "inputs": [],
-    "outputs": [
-      {
-        "name": "",
-        "type": "address",
-        "internalType": "address"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
     "name": "setCommissionVault",
     "inputs": [
       {
@@ -395,15 +369,10 @@
   },
   {
     "type": "function",
-    "name": "setRouters",
+    "name": "setSwapExecutor",
     "inputs": [
       {
-        "name": "routerV2_",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "oneInchRouter_",
+        "name": "newExecutor",
         "type": "address",
         "internalType": "address"
       }
@@ -423,6 +392,19 @@
     ],
     "outputs": [],
     "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "swapExecutor",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "contract ISwapExecutor"
+      }
+    ],
+    "stateMutability": "view"
   },
   {
     "type": "function",
@@ -786,16 +768,16 @@
   },
   {
     "type": "event",
-    "name": "RoutersUpdated",
+    "name": "SwapExecutorUpdated",
     "inputs": [
       {
-        "name": "routerV2",
+        "name": "oldExecutor",
         "type": "address",
         "indexed": true,
         "internalType": "address"
       },
       {
-        "name": "oneInchRouter",
+        "name": "newExecutor",
         "type": "address",
         "indexed": true,
         "internalType": "address"
@@ -923,11 +905,6 @@
   },
   {
     "type": "error",
-    "name": "InvalidSwapRequest",
-    "inputs": []
-  },
-  {
-    "type": "error",
     "name": "OwnableInvalidOwner",
     "inputs": [
       {
@@ -955,16 +932,6 @@
   },
   {
     "type": "error",
-    "name": "RouterNotContract",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "RouterNotSet",
-    "inputs": []
-  },
-  {
-    "type": "error",
     "name": "SafeERC20FailedOperation",
     "inputs": [
       {
@@ -981,7 +948,12 @@
   },
   {
     "type": "error",
-    "name": "SwapAccountingMismatch",
+    "name": "SwapExecutorNotContract",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "SwapExecutorNotSet",
     "inputs": []
   },
   {

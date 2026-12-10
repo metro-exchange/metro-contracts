@@ -17,6 +17,7 @@ import {MockOneInchExecutor, MockOneInchRouter} from "@metro/swap/test/mocks/Moc
 import {MockRateLimitedForwarder} from "../mocks/MockRateLimitedForwarder.sol";
 import {MockUniswapV2Router} from "@metro/swap/test/mocks/MockUniswapV2Router.sol";
 import {SwapData} from "@metro/swap/test/SwapData.sol";
+import {SwapExecutor} from "@metro/swap/src/SwapExecutor.sol";
 
 contract MetroDistributorInvariantTest is StdInvariant, MetroDistributorFixture {
     address internal constant DEAD = 0x000000000000000000000000000000000000dEaD;
@@ -30,6 +31,7 @@ contract MetroDistributorInvariantTest is StdInvariant, MetroDistributorFixture 
     MockRateLimitedForwarder internal forwarderV2;
     MockUniswapV2Router internal uniswapRouter;
     MockOneInchRouter internal oneInchRouter;
+    SwapExecutor internal swapper;
     MetroDistributorHandler internal handler;
 
     address internal treasuryV1 = makeAddr("treasuryV1");
@@ -53,8 +55,11 @@ contract MetroDistributorInvariantTest is StdInvariant, MetroDistributorFixture 
         v2.setForwarder(address(forwarderV2));
         uniswapRouter = new MockUniswapV2Router();
         oneInchRouter = new MockOneInchRouter();
-        v1.setRouters(address(uniswapRouter), address(0));
-        v2.setRouters(address(0), address(oneInchRouter));
+        swapper = new SwapExecutor(address(this), address(uniswapRouter), address(oneInchRouter));
+        swapper.setCaller(address(v1), true);
+        swapper.setCaller(address(v2), true);
+        v1.setSwapExecutor(address(swapper));
+        v2.setSwapExecutor(address(swapper));
 
         handler = new MetroDistributorHandler(
             v1, v2, usdc, metro, vault, forwarderV1, forwarderV2, uniswapRouter, oneInchRouter
@@ -109,14 +114,20 @@ contract MetroDistributorInvariantTest is StdInvariant, MetroDistributorFixture 
     function invariant_NoResidualAllowances() public view {
         assertEq(usdc.allowance(address(v1), address(coreV1)), 0);
         assertEq(usdc.allowance(address(v2), address(coreV2)), 0);
-        assertEq(usdc.allowance(address(v1), address(uniswapRouter)), 0);
-        assertEq(usdc.allowance(address(v2), address(oneInchRouter)), 0);
+        assertEq(usdc.allowance(address(v1), address(swapper)), 0);
+        assertEq(usdc.allowance(address(v2), address(swapper)), 0);
+        assertEq(usdc.allowance(address(swapper), address(uniswapRouter)), 0);
+        assertEq(usdc.allowance(address(swapper), address(oneInchRouter)), 0);
     }
 
     function invariant_BoughtMetroReachesRecipients() public view {
         assertEq(metro.balanceOf(polVault), handler.metroBoughtV1());
         assertEq(metro.balanceOf(DEAD), handler.metroBoughtV2());
         assertEq(metro.balanceOf(address(v1)) + metro.balanceOf(address(v2)), 0);
+    }
+
+    function invariant_SwapExecutorHoldsNoTokens() public view {
+        assertEq(usdc.balanceOf(address(swapper)) + metro.balanceOf(address(swapper)), 0);
     }
 }
 
@@ -210,7 +221,7 @@ contract MetroDistributorHandler is Test {
             srcToken: IERC20(address(usdc)),
             dstToken: IERC20(address(metro)),
             srcReceiver: payable(executor),
-            dstReceiver: payable(address(v2)),
+            dstReceiver: payable(address(v2.swapExecutor())),
             amount: amount,
             minReturnAmount: 1,
             flags: 0

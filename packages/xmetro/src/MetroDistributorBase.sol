@@ -9,7 +9,7 @@ import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step.sol";
 import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
 
-import {SwapExecutor} from "@metro/swap/src/SwapExecutor.sol";
+import {ISwapExecutor} from "@metro/swap/src/ISwapExecutor.sol";
 
 interface IxMETRO {
     function depositRewards(uint256 amount) external;
@@ -47,7 +47,9 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
     error ForwarderTokenMismatch();
     error InvalidRecipient();
     error BuybackExceedsPending();
-    error RouterNotContract();
+    error SwapExecutorNotSet();
+    error SwapExecutorNotContract();
+    error SlippageExceeded();
 
     using SafeERC20 for IERC20;
 
@@ -64,15 +66,14 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
     IRateLimitedForwarder public forwarder;
     address public treasury;
     uint256 public pendingBuyback;
-    address public routerV2;
-    address public oneInchRouter;
+    ISwapExecutor public swapExecutor;
 
     event OperatorUpdated(address indexed operator, bool allowed);
     event CommissionVaultUpdated(address indexed oldVault, address indexed newVault);
     event MaxCommissionSplitBpsUpdated(uint16 oldBps, uint16 newBps);
     event ForwarderUpdated(address indexed oldForwarder, address indexed newForwarder);
     event TreasuryUpdated(address indexed oldTreasury, address indexed newTreasury);
-    event RoutersUpdated(address indexed routerV2, address indexed oneInchRouter);
+    event SwapExecutorUpdated(address indexed oldExecutor, address indexed newExecutor);
     event TokensRescued(address indexed token, address indexed to, uint256 amount);
     event ForwarderPulled(address indexed forwarder, uint256 amount);
     event CommissionToppedUp(address indexed vault, uint256 amount);
@@ -143,15 +144,10 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
         _setTreasury(newTreasury);
     }
 
-    function setRouters(address routerV2_, address oneInchRouter_) external onlyOwner {
-        require(
-            (routerV2_ == address(0) || routerV2_.code.length != 0)
-                && (oneInchRouter_ == address(0) || oneInchRouter_.code.length != 0),
-            RouterNotContract()
-        );
-        routerV2 = routerV2_;
-        oneInchRouter = oneInchRouter_;
-        emit RoutersUpdated(routerV2_, oneInchRouter_);
+    function setSwapExecutor(address newExecutor) external onlyOwner {
+        require(newExecutor == address(0) || newExecutor.code.length != 0, SwapExecutorNotContract());
+        emit SwapExecutorUpdated(address(swapExecutor), newExecutor);
+        swapExecutor = ISwapExecutor(newExecutor);
     }
 
     function rescueTokens(address token, address to, uint256 amount) external onlyOwner {
@@ -214,16 +210,17 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
     {
         require(amountIn != 0, ZeroAmount());
         require(amountIn <= pendingBuyback, BuybackExceedsPending());
+        ISwapExecutor executor = swapExecutor;
+        require(address(executor) != address(0), SwapExecutorNotSet());
         pendingBuyback -= amountIn;
 
-        metroOut = SwapExecutor.swapExactIn(
-            SwapExecutor.Request({
-                tokenIn: rewardToken, tokenOut: metro, amountIn: amountIn, minAmountOut: minMetroOut, deadline: deadline
-            }),
-            routerV2,
-            oneInchRouter,
-            swapData
-        );
+        uint256 metroBefore = metro.balanceOf(address(this));
+        rewardToken.forceApprove(address(executor), amountIn);
+        executor.swap(rewardToken, metro, amountIn, minMetroOut, deadline, swapData);
+        rewardToken.forceApprove(address(executor), 0);
+        metroOut = metro.balanceOf(address(this)) - metroBefore;
+        require(metroOut >= minMetroOut, SlippageExceeded());
+
         address recipient = _buybackRecipient();
         metro.safeTransfer(recipient, metroOut);
         emit BuybackExecuted(recipient, amountIn, metroOut);
