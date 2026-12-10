@@ -71,7 +71,7 @@ fi
 # The public Base RPC is load-balanced, and a node that has not seen the last transaction yet reports the owner's old
 # nonce, so the next step reuses it and fails. The script counts the nonce itself and waits for the RPC to catch up.
 owner_nonce() { cast nonce "$OWNER" --rpc-url "$RPC_URL"; }
-echo "$(owner_nonce)" >"$WORK/nonce"
+owner_nonce >"$WORK/nonce"
 next_nonce() { cat "$WORK/nonce"; }
 await_nonce() {
   local want seen=0
@@ -88,7 +88,11 @@ await_nonce() {
   done
   die "the RPC still reports the owner's nonce below $want"
 }
-script_sent() { await_nonce "$(jq -er '.transactions | length' "$1")"; }
+script_sent() {
+  local sent
+  sent="$(jq -er '.transactions | length' "$1")"
+  await_nonce "$sent"
+}
 
 TX_LOG="$WORK/transactions.log"
 FORGE_LOG="$WORK/forge.log"
