@@ -50,7 +50,7 @@ The tokens extend `ERC20Mintable` (owner-only mint) and the vaults (yTHOR, uTHOR
 
 ## Deploying
 
-Requirements: Foundry 1.7.1, `jq`, and for live deploys the 1Password CLI (`op`) signed in to the Thorswap vault. Install the package dependencies once:
+Requirements: Foundry 1.7.1, `jq`, and for live deploys either the 1Password CLI (`op`) signed in to the Thorswap vault or the seed phrase in `STAGING_MNEMONIC`. Install the package dependencies once:
 
 ```bash
 (cd packages/xmetro && forge install foundry-rs/forge-std@v1.12.0 OpenZeppelin/openzeppelin-contracts@v5.5.0 --no-git)
@@ -77,7 +77,7 @@ Always run the rehearsal first. It starts `anvil` on a fork of Base, deploys as 
 A live deploy:
 
 1. Refuses to run with uncommitted changes under `packages/` or `staging/`, so the recorded source commit is exact.
-2. Reads the seed phrase from 1Password (`STAGING_SIGNER_OP_REF` in [`staging.env`](staging.env)) into a private temp file that is deleted on exit, and checks that it derives the staging owner.
+2. Reads the seed phrase from 1Password (`STAGING_SIGNER_OP_REF` in [`staging.env`](staging.env)), or from the `STAGING_MNEMONIC` environment variable when it is set, into a private temp file that is deleted on exit, and checks that it derives the staging owner.
 3. Asks you to type `deploy`.
 4. Writes the new layer into `deployments/staging.json`, moves the previous addresses to `retired.<layer>-<date>`, and saves the receipts in `staging/runs/`. Commit both.
 

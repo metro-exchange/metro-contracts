@@ -47,12 +47,17 @@ cleanup() {
 trap cleanup EXIT
 
 if [[ "$MODE" == live ]]; then
-  command -v op >/dev/null || die "1Password CLI (op) is required for --live"
   git -C "$ROOT" diff --quiet HEAD -- packages staging || die "commit or stash changes under packages/ and staging/ first"
   RPC_URL="$BASE_RPC_URL"
-  (umask 077 && op read "$STAGING_SIGNER_OP_REF" >"$WORK/seed")
+  if [[ -n "${STAGING_MNEMONIC:-}" ]]; then
+    (umask 077 && printf '%s' "$STAGING_MNEMONIC" >"$WORK/seed")
+  else
+    command -v op >/dev/null || die "--live needs the 1Password CLI (op), or the seed phrase in STAGING_MNEMONIC"
+    (umask 077 && op read "$STAGING_SIGNER_OP_REF" >"$WORK/seed")
+  fi
+  unset STAGING_MNEMONIC
   [[ "$(lower "$(cast wallet address --mnemonic "$WORK/seed" --mnemonic-index 0)")" == "$(lower "$OWNER")" ]] \
-    || die "the 1Password seed does not derive the staging owner $OWNER"
+    || die "the seed phrase does not derive the staging owner $OWNER"
   SCRIPT_SIGNER=(--mnemonics "$WORK/seed" --mnemonic-indexes 0 --sender "$OWNER")
   TX_SIGNER=(--mnemonic "$WORK/seed" --mnemonic-index 0)
   read -r -p "Deploy a new staging $TARGET to Base as $OWNER? Type 'deploy' to continue: " answer
