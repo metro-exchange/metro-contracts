@@ -5,7 +5,7 @@ Solidity contracts for the Metro Exchange affiliate-commission system:
 - **CommissionVault** holds affiliate commissions in USDC, settles per-code entitlements on a timelock, and lets affiliates claim what they have earned.
 - **RateLimitedForwarder** holds a single fixed token and sweeps it to a configured recipient (the vault) whenever anyone calls `forward()`, so affiliate fee configs can point permanently at one address. Each call releases only a token-bucket slice (`dripRate` per `dripPeriod`, capped at `maxReserve`), bounding how fast funds can leave if that recipient is ever wrong or compromised.
 
-This package was imported from [metro-exchange/contracts](https://github.com/metro-exchange/contracts) at commit `3b39477`, the revision published for external security review. It is a self-contained Foundry project with no dependency on the other packages in this repository. Production contracts compile to the same bytecode as that revision.
+This package was imported from [metro-exchange/contracts](https://github.com/metro-exchange/contracts) at commit `3b39477`, the revision published for external security review. It is a Foundry project whose only dependency on the other packages in this repository is the `ISwapExecutor` interface from [`packages/swap`](../swap), imported by `CommissionVault` through the remapping `@metro/swap/=../swap/`. `CommissionVault` has changed since that revision (audit fixes and payout tokens), so its bytecode differs.
 
 ## Audit scope
 
@@ -16,6 +16,7 @@ In scope (`contracts/`):
 | `CommissionVault.sol` | Settlement, entitlements, claims, migration, and admin. |
 | `RateLimitedForwarder.sol` | Permissionless fixed-token sweeper, owner-controlled recipient, token-bucket drip. |
 | `interfaces/ICommissionVault.sol` | External interface + events for the vault. |
+| `interfaces/IXMetroStaking.sol` | The two xMETRO functions the vault calls (`METRO`, `stake`). |
 | `interfaces/IErc20Forwarder.sol` | Shared base interface (sweep/admin surface + events) that `IRateLimitedForwarder` extends. |
 | `interfaces/IRateLimitedForwarder.sol` | Adds the drip-limit surface on top of `IErc20Forwarder`. |
 
@@ -25,6 +26,7 @@ Test-only helpers (`test/mocks/`, in scope for context, not deployed to producti
 |---|---|
 | `FakeUSDC.sol` | Mintable 6-decimal ERC20 used by tests and the Base testbed. |
 | `FakeDistributor.sol` | Placeholder for the production revenue-distribution contract; receives surplus USDC from the vault in the testbed. |
+| `PayoutTokenMocks.sol` | Mintable token, xMETRO stand-in and swap-executor stand-in for the payout-token tests. |
 
 Out of scope:
 
@@ -45,7 +47,7 @@ forge build
 forge test
 ```
 
-Compiler: solc 0.8.26, optimizer on, 200 runs (see `foundry.toml`). The current suite is 260 tests across five files.
+Compiler: solc 0.8.26, optimizer on, 200 runs (see `foundry.toml`). The current suite is 305 tests across six files.
 
 ## CommissionVault
 
@@ -75,6 +77,17 @@ Compiler: solc 0.8.26, optimizer on, 200 runs (see `foundry.toml`). The current 
 2. **Fund.** USDC arrives at the vault (via the forwarder, see below). Operator calls `processIncoming()` to forward the surplus above the reserve to the distributor.
 3. **Claim.** An affiliate calls `claim(code)` from their registered payout address, or the operator/guardian/owner calls `distributeEligible(codes)` to push everything already claimable (respecting `minClaimAmount`) to each code's own registered address.
 4. **Payout changes.** Affiliates self-serve via `changePayoutAddress`; owner recovery goes through `ownerSetPayoutAddress` (timelocked, guardian-vetoable, publicly activatable).
+
+### Payout tokens
+
+Entitlements are always accounted in USDC. A code can be paid in another token instead: the vault swaps the owed USDC through the swap executor at payout time.
+
+- **Whitelist.** The owner calls `setPayoutTokenAllowed(token, allowed)`. xMETRO is the token at launch.
+- **Selection.** The affiliate calls `setPayoutToken(code, token)` from the payout address; the owner can force a token with `ownerSetPayoutToken(code, token)`, which wins over the affiliate's choice. `address(0)` means USDC. `payoutToken(codeHash)` returns the token in effect, and returns `address(0)` when the selected token is no longer whitelisted.
+- **Payout.** A code with a payout token cannot use `claim`, `distributeEligible` or `ownerDistribute` (the first reverts with `PaidInToken`, the other two skip it). The operator calls `convertEligible(token, codes, minAmountOut, deadline, swapData)` to pay a batch, or the affiliate calls `claimConverted(code, minAmountOut, deadline, swapData)`. A batch makes one swap and splits the output pro rata to the USDC each code was owed; the rounding remainder goes to the largest.
+- **xMETRO.** When the token equals `xMetro`, the vault swaps USDC to METRO, stakes it with `xMETRO.stake` and pays out the minted xMETRO. `minAmountOut` is then in METRO. For any other token the vault swaps to that token directly.
+- **Swap executor.** `setSwapExecutor(executor, xMetro)` (owner) sets both addresses. The executor is the `SwapExecutor` from `packages/swap`, whose owner must call `setCaller(vault, true)`. `swapData` uses that executor's format. Swap rules can change later by deploying a new executor and calling `setSwapExecutor` again; the vault is not redeployed.
+- **Price protection.** The only bound on the swap price is the caller's `minAmountOut`, which the vault also checks against its own balance gain. The operator is trusted to pass a fair value for batches.
 
 ### Migration
 

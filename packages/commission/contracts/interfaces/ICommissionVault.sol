@@ -27,12 +27,12 @@ interface ICommissionVault {
     function requiredReserve() external view returns (uint256);
     function requiredTopUp() external view returns (uint256);
     function usdc() external view returns (IERC20);
-    function deFiAdapter() external view returns (address);
+    function swapExecutor() external view returns (address);
     function xMetro() external view returns (address);
-    function payoutStrategyAllowed(bytes32 strategyId) external view returns (bool);
-    function payoutStrategyPreference(bytes32 codeHash) external view returns (bytes32);
-    function payoutStrategyOverride(bytes32 codeHash) external view returns (bytes32);
-    function payoutStrategy(bytes32 codeHash) external view returns (bytes32);
+    function payoutTokenAllowed(address token) external view returns (bool);
+    function payoutTokenPreference(bytes32 codeHash) external view returns (address);
+    function payoutTokenOverride(bytes32 codeHash) external view returns (address);
+    function payoutToken(bytes32 codeHash) external view returns (address);
 
     function getClaimable(string calldata code) external view returns (uint256);
     function getEntitlement(string calldata code)
@@ -44,7 +44,7 @@ interface ICommissionVault {
     function proposeSettlement(string[] calldata codes, uint256[] calldata cumulativeAmounts) external;
     function processIncoming() external;
     function convertEligible(
-        bytes32 strategyId,
+        address token,
         string[] calldata codes,
         uint256 minAmountOut,
         uint256 deadline,
@@ -62,7 +62,7 @@ interface ICommissionVault {
 
     // ── Affiliate: self-service payout change ──────────────────
     function changePayoutAddress(string calldata code, address newPayout) external;
-    function setPayoutStrategy(string calldata code, bytes32 strategyId) external;
+    function setPayoutToken(string calldata code, address token) external;
     function claimConverted(string calldata code, uint256 minAmountOut, uint256 deadline, bytes calldata swapData)
         external;
 
@@ -82,9 +82,9 @@ interface ICommissionVault {
     function setOperator(address newOperator) external;
     function setGuardian(address newGuardian) external;
     function setDistributor(address newDistributor) external;
-    function setDeFiAdapter(address adapter, address xMetro_) external;
-    function setPayoutStrategyAllowed(bytes32 strategyId, bool allowed) external;
-    function ownerSetPayoutStrategy(string calldata code, bytes32 strategyId) external;
+    function setSwapExecutor(address executor, address xMetro_) external;
+    function setPayoutTokenAllowed(address token, bool allowed) external;
+    function ownerSetPayoutToken(string calldata code, address token) external;
     function setMinClaimAmount(uint256 newMinClaimAmount) external;
     function setMaxCodeDelta(uint256 newMaxCodeDelta) external;
     function setMaxBatchDelta(uint256 newMaxBatchDelta) external;
@@ -142,11 +142,12 @@ interface ICommissionVault {
     error BelowMinimumClaim();
     error AlreadyOwner();
     error AlreadyKnown();
-    error ZeroStrategy();
-    error StrategyNotAllowed();
-    error PaidInStrategy();
+    error ZeroPayoutToken();
+    error PayoutTokenNotAllowed();
+    error PaidInToken();
     error PaidInUsdc();
-    error NoAdapter();
+    error NoSwapExecutor();
+    error SlippageExceeded();
 
     // ── Events ─────────────────────────────────────────────────
     event SettlementProposed(uint256 activationTime, uint256 codeCount, uint256 totalIncrease);
@@ -190,11 +191,9 @@ interface ICommissionVault {
     // minClaimAmount).
     event EligibleDistribution(address indexed caller, uint256 paidCount, uint256 totalPaid, uint256 skippedCount);
 
-    event DeFiAdapterSet(address adapter, address xMetro);
-    event PayoutStrategyAllowed(bytes32 indexed strategyId, bool allowed);
-    event PayoutStrategySet(bytes32 indexed codeHash, bytes32 strategyId);
-    event PayoutStrategyOverridden(bytes32 indexed codeHash, bytes32 strategyId);
-    event CommissionsConverted(
-        bytes32 indexed strategyId, address deliveredToken, uint256 codeCount, uint256 usdcIn, uint256 amountDelivered
-    );
+    event SwapExecutorSet(address executor, address xMetro);
+    event PayoutTokenAllowed(address indexed token, bool allowed);
+    event PayoutTokenSet(bytes32 indexed codeHash, address token);
+    event PayoutTokenOverridden(bytes32 indexed codeHash, address token);
+    event CommissionsConverted(address indexed token, uint256 codeCount, uint256 usdcIn, uint256 amountDelivered);
 }

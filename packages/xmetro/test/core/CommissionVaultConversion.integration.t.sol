@@ -2,22 +2,23 @@
 pragma solidity 0.8.38;
 
 import {Test} from "forge-std/Test.sol";
-import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 
+import {SwapExecutor} from "@metro/swap/src/SwapExecutor.sol";
+import {SwapData} from "@metro/swap/test/SwapData.sol";
+import {MockUniswapV2Router} from "@metro/swap/test/mocks/MockUniswapV2Router.sol";
 import {xMETRO} from "../../src/xMETRO.sol";
-import {IXMetroDeFiAdapter} from "../../src/interfaces/IXMetroDeFiAdapter.sol";
 import {CommissionVault} from "../fork-v2/mainnet/vendor/CommissionVault.sol";
-import {CoreCode, CoreFlowToken, CoreV2Router, ICoreAdapterConfiguration} from "./XMetroCore.adapter.t.sol";
+import {CoreFlowToken} from "./XMetroCore.adapter.t.sol";
 
+/// @notice CommissionVault payouts through the real SwapExecutor into the real xMETRO.
 contract CommissionVaultConversionIntegrationTest is Test {
     CoreFlowToken metro;
     CoreFlowToken usdc;
     CoreFlowToken output;
     xMETRO core;
     CommissionVault vault;
-    IXMetroDeFiAdapter adapter;
-    bytes32 swapMetroId;
-    bytes32 autoSwapId;
+    SwapExecutor executor;
+    MockUniswapV2Router router;
 
     address operator = makeAddr("operator");
     address affiliate1 = makeAddr("affiliate1");
@@ -26,7 +27,7 @@ contract CommissionVaultConversionIntegrationTest is Test {
     function setUp() public {
         metro = new CoreFlowToken("Metro", "METRO", 18);
         usdc = new CoreFlowToken("USD Coin", "USDC", 6);
-        output = new CoreFlowToken("Output", "OUT", 6);
+        output = new CoreFlowToken("Output", "OUT", 18);
         core = xMETRO(
             _create(
                 abi.encodePacked(
@@ -39,82 +40,107 @@ contract CommissionVaultConversionIntegrationTest is Test {
             address(usdc), makeAddr("distributor"), operator, makeAddr("guardian"), 1e12, 1e13, false, 1 hours, 1 hours
         );
 
-        address implementation = _create(
-            vm.parseJsonBytes(
-                vm.readFile("out-adapter/XMetroDeFiAdapter.sol/XMetroDeFiAdapter.json"), ".bytecode.object"
-            )
-        );
-        bytes memory initData = abi.encodeWithSignature(
-            "initialize(address,address,address)", address(vault), address(usdc), address(metro)
-        );
-        adapter = IXMetroDeFiAdapter(address(new ERC1967Proxy(implementation, initData)));
-        vault.setDeFiAdapter(address(adapter), address(core));
+        router = new MockUniswapV2Router();
+        metro.mint(address(router), 1e30);
+        output.mint(address(router), 1e30);
+        executor = new SwapExecutor(address(this), address(router), address(0));
+        executor.setCaller(address(vault), true);
 
-        ICoreAdapterConfiguration configuration = ICoreAdapterConfiguration(address(adapter));
-        configuration.setRouters(address(new CoreV2Router()), address(new CoreCode()), address(new CoreCode()));
-        configuration.setSwapMetroConfig(true, true);
-        autoSwapId = configuration.setSwapTokenConfig(address(output), true, true);
-        swapMetroId = keccak256(
-            abi.encode(
-                block.chainid, keccak256("XMETRO_DEFI_STRATEGY_V1"), IXMetroDeFiAdapter.StrategyKind.SwapMetro, metro
-            )
-        );
-        vault.setPayoutStrategyAllowed(swapMetroId, true);
-        vault.setPayoutStrategyAllowed(autoSwapId, true);
+        vault.setSwapExecutor(address(executor), address(core));
+        vault.setPayoutTokenAllowed(address(core), true);
+        vault.setPayoutTokenAllowed(address(output), true);
 
         _settle(affiliate1, affiliate2, 100e6, 60e6);
         usdc.mint(address(vault), 160e6);
     }
 
-    function test_convertEligible_swapMetro_paysXMetro() public {
-        _optIn(swapMetroId);
+    function test_convertEligible_xMetro_paysXMetro() public {
+        _optIn(address(core));
         vm.prank(operator);
-        vault.convertEligible(swapMetroId, _codes(), 1, block.timestamp + 1, _route(address(metro)));
+        vault.convertEligible(address(core), _codes(), 160e18, block.timestamp + 1, _route(address(metro)));
 
-        assertEq(core.balanceOf(affiliate1), 100e6);
-        assertEq(core.balanceOf(affiliate2), 60e6);
+        assertEq(core.balanceOf(affiliate1), 100e18);
+        assertEq(core.balanceOf(affiliate2), 60e18);
+        assertEq(metro.balanceOf(address(core)), 160e18);
         assertEq(vault.totalClaimed(), 160e6);
-        _assertVaultHoldsNothing();
+        _assertNothingLeftBehind();
     }
 
-    function test_convertEligible_autoSwap_adapterPaysAccounts() public {
-        _optIn(autoSwapId);
+    function test_convertEligible_otherToken_paysToken() public {
+        _optIn(address(output));
         vm.prank(operator);
-        vault.convertEligible(autoSwapId, _codes(), 1, block.timestamp + 1, _route(address(output)));
+        vault.convertEligible(address(output), _codes(), 160e18, block.timestamp + 1, _route(address(output)));
 
-        assertEq(output.balanceOf(affiliate1), 100e6);
-        assertEq(output.balanceOf(affiliate2), 60e6);
+        assertEq(output.balanceOf(affiliate1), 100e18);
+        assertEq(output.balanceOf(affiliate2), 60e18);
         assertEq(vault.totalClaimed(), 160e6);
-        _assertVaultHoldsNothing();
+        _assertNothingLeftBehind();
     }
 
-    function test_claimConverted_swapMetro() public {
-        _optIn(swapMetroId);
+    function test_claimConverted_xMetro() public {
+        _optIn(address(core));
         vm.prank(affiliate1);
-        vault.claimConverted("CODE_A", 1, block.timestamp + 1, _route(address(metro)));
+        vault.claimConverted("CODE_A", 100e18, block.timestamp + 1, _route(address(metro)));
 
-        assertEq(core.balanceOf(affiliate1), 100e6);
+        assertEq(core.balanceOf(affiliate1), 100e18);
         assertEq(vault.totalClaimed(), 100e6);
-        _assertVaultHoldsNothing();
+        assertEq(usdc.balanceOf(address(vault)), 60e6);
+        _assertNothingLeftBehind();
     }
 
-    function test_adapterRejectsCallerOtherThanVault() public {
-        _expectGateRejects(address(this));
+    function test_ownerOverride_forcesXMetroPayout() public {
+        vault.ownerSetPayoutToken("CODE_A", address(core));
+
+        vm.prank(affiliate1);
+        vm.expectRevert(bytes4(keccak256("PaidInToken()")));
+        vault.claim("CODE_A");
+
+        vm.prank(operator);
+        vault.convertEligible(address(core), _codes(), 100e18, block.timestamp + 1, _route(address(metro)));
+        assertEq(core.balanceOf(affiliate1), 100e18);
+        assertEq(core.balanceOf(affiliate2), 0);
+
+        vm.prank(affiliate2);
+        vault.claim("CODE_B");
+        assertEq(usdc.balanceOf(affiliate2), 60e6);
     }
 
-    function test_adapterRejectsVaultOnceRebound() public {
-        vault.setDeFiAdapter(address(new CoreCode()), address(core));
-        _expectGateRejects(address(vault));
+    function test_slippageRevertsAndKeepsEntitlement() public {
+        _optIn(address(core));
+        bytes memory route = _route(address(metro));
+        vm.prank(operator);
+        vm.expectRevert(SwapExecutor.SlippageExceeded.selector);
+        vault.convertEligible(address(core), _codes(), 160e18 + 1, block.timestamp + 1, route);
+        assertEq(vault.totalClaimed(), 0);
     }
 
-    function _expectGateRejects(address caller) private {
-        usdc.mint(address(adapter), 1e6);
-        IXMetroDeFiAdapter.ManualExecution memory request = IXMetroDeFiAdapter.ManualExecution(
-            swapMetroId, affiliate1, 1e6, 1, block.timestamp + 1, _route(address(metro))
-        );
-        vm.prank(caller);
-        vm.expectRevert(bytes4(keccak256("AccessStateFailure()")));
-        adapter.execute(request);
+    function test_routeToWrongTokenReverts() public {
+        _optIn(address(core));
+        bytes memory route = _route(address(output));
+        vm.prank(operator);
+        vm.expectRevert(SwapExecutor.InvalidSwapRequest.selector);
+        vault.convertEligible(address(core), _codes(), 1, block.timestamp + 1, route);
+    }
+
+    function test_vaultMustBeWhitelistedOnExecutor() public {
+        _optIn(address(core));
+        executor.setCaller(address(vault), false);
+        bytes memory route = _route(address(metro));
+        vm.prank(operator);
+        vm.expectRevert(SwapExecutor.UnauthorizedCaller.selector);
+        vault.convertEligible(address(core), _codes(), 1, block.timestamp + 1, route);
+    }
+
+    function test_replacedExecutorServesTheVault() public {
+        _optIn(address(core));
+        SwapExecutor replacement = new SwapExecutor(address(this), address(router), address(0));
+        replacement.setCaller(address(vault), true);
+        vault.setSwapExecutor(address(replacement), address(core));
+
+        vm.prank(operator);
+        vault.convertEligible(address(core), _codes(), 160e18, block.timestamp + 1, _route(address(metro)));
+        assertEq(core.balanceOf(affiliate1), 100e18);
+        assertEq(core.balanceOf(affiliate2), 60e18);
     }
 
     function _settle(address payout1, address payout2, uint256 amount1, uint256 amount2) private {
@@ -135,26 +161,25 @@ contract CommissionVaultConversionIntegrationTest is Test {
         codes[1] = "CODE_B";
     }
 
-    function _optIn(bytes32 strategyId) private {
+    function _optIn(address token) private {
         vm.prank(affiliate1);
-        vault.setPayoutStrategy("CODE_A", strategyId);
+        vault.setPayoutToken("CODE_A", token);
         vm.prank(affiliate2);
-        vault.setPayoutStrategy("CODE_B", strategyId);
+        vault.setPayoutToken("CODE_B", token);
     }
 
     function _route(address tokenOut) private view returns (bytes memory) {
-        address[] memory path = new address[](2);
-        path[0] = address(usdc);
-        path[1] = tokenOut;
-        return abi.encode(keccak256("XMETRO_SWAP_V2"), uint8(0), type(uint256).max, abi.encode(path));
+        return SwapData.v2(address(usdc), tokenOut);
     }
 
-    function _assertVaultHoldsNothing() private view {
+    function _assertNothingLeftBehind() private view {
         assertEq(metro.balanceOf(address(vault)), 0);
         assertEq(core.balanceOf(address(vault)), 0);
         assertEq(output.balanceOf(address(vault)), 0);
         assertEq(metro.allowance(address(vault), address(core)), 0);
-        assertEq(usdc.balanceOf(address(adapter)), 0);
+        assertEq(usdc.allowance(address(vault), address(executor)), 0);
+        assertEq(usdc.balanceOf(address(executor)), 0);
+        assertEq(metro.balanceOf(address(executor)), 0);
     }
 
     function _create(bytes memory initCode) private returns (address deployed) {

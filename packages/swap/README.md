@@ -32,6 +32,7 @@ The executor does not restrict token pairs: a whitelisted caller can swap any to
 ## Consumers
 
 - `packages/xmetro/src/MetroDistributorBase.sol` (`buyback`, executor set with `setSwapExecutor`), through the remapping `@metro/swap/=../swap/` and `allow_paths = ["../swap"]` in `packages/xmetro/foundry.toml`.
+- `packages/commission/contracts/CommissionVault.sol` (`convertEligible` and `claimConverted`, executor set with `setSwapExecutor`), through the same remapping and `allow_paths` in `packages/commission/foundry.toml`. The commission package compiles without `via_ir`, so it imports only `ISwapExecutor.sol`; its tests use a mock executor, and `packages/xmetro/test/core/CommissionVaultConversion.integration.t.sol` runs the vault against this executor and xMETRO.
 
 `XMetroDeFiAdapter` is audited and keeps its own copy of this logic.
 
