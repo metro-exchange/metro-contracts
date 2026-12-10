@@ -84,11 +84,13 @@ All deploy parameters are in [`staging.env`](staging.env); fixture addresses com
 ### What a system deploy does
 
 1. Copies `packages/xmetro` and `packages/commission` to a temp folder and applies `timers.patch`.
-2. Runs the production scripts: `packages/xmetro/script/Deploy.s.sol`, `packages/commission/script/Deploy.s.sol`, then `packages/xmetro/script/DeployMetroDistributor.s.sol` (V1).
+2. Runs the production scripts: `packages/xmetro/script/Deploy.s.sol`, `packages/commission/script/Deploy.s.sol`, then `packages/xmetro/script/DeploySwapExecutor.s.sol` and `packages/xmetro/script/DeployMetroDistributor.s.sol` (V1).
 3. Deploys RateLimitedForwarder with `cast send --create`. The production script `DeployRateLimitedForwarder.s.sol` requires a Safe owner, and the staging owner is a plain wallet.
 4. Sends the owner batch that `DeployMetroDistributor` prints: binds the vault, the distributor, the forwarder and xMETRO, then unpauses the forwarder.
 5. Staging-only steps: grants the new adapter the Maple mock lender permission, seeds the METRO/USDC pool (the owner is a METRO minter only for that mint), and funds the forwarder with TestUSDC.
 6. Checks every binding and that xMETRO's runtime code matches the short-timer build.
+
+MetroDistributorV1 swaps through a deployed SwapExecutor. The executor gets both routers from `deployments/staging.json` (`external.uniswapV2Router`, `external.oneInchRouter`) and the owner batch whitelists the distributor on it. Staging buybacks use dexType 0 against the METRO/USDC V2 pair; 1inch has no route for TestUSDC and staging METRO.
 
 ### After a system deploy
 

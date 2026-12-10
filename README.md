@@ -6,9 +6,10 @@ Smart contracts for Metro Exchange. Each system lives in its own Foundry project
 |---|---|---|
 | [`packages/xmetro`](packages/xmetro) | METRO token, xMETRO staking core, DeFi adapter, THOR/yTHOR migration escrow, reward distributor | solc 0.8.38, Osaka, OpenZeppelin v5.5.0 |
 | [`packages/commission`](packages/commission) | Affiliate CommissionVault and RateLimitedForwarder | solc 0.8.26, OpenZeppelin v5.6.1 |
+| [`packages/swap`](packages/swap) | `SwapExecutor` contract: validated exact-input swaps through a Uniswap V2 router or 1inch v6 for whitelisted caller contracts | pragma ^0.8.24, deployed with `packages/xmetro/script/DeploySwapExecutor.s.sol` |
 | [`packages/retro-rewards`](packages/retro-rewards) | LedgerClaim one-shot claim contract for the retroactive THOR staking rewards | solc 0.8.26, Cancun, OpenZeppelin v5.6.1 |
 
-`RewardDistributor` and its replacements `MetroDistributorV1` / `MetroDistributorV2` (xmetro) send a capped commission share of each reward distribution to `CommissionVault` (commission). The two packages only meet at that interface; neither compiles the other's sources.
+`RewardDistributor` and its replacements `MetroDistributorV1` / `MetroDistributorV2` (xmetro) send a capped commission share of each reward distribution to `CommissionVault` (commission). The two packages only meet at that interface; neither compiles the other's sources. `packages/xmetro` compiles `packages/swap` through the `@metro/swap/` remapping; the audited `XMetroDeFiAdapter` keeps its own swap code and does not use it.
 
 ## Environments
 

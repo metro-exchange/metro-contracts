@@ -10,7 +10,7 @@ import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.s
 
 import {xMETRO} from "../../src/xMETRO.sol";
 import {IXMetroDeFiAdapter} from "../../src/interfaces/IXMetroDeFiAdapter.sol";
-import {MockOneInchExecutor, MockOneInchRouter} from "../mocks/MockOneInchRouter.sol";
+import {MockOneInchExecutor, MockOneInchRouter} from "@metro/swap/test/mocks/MockOneInchRouter.sol";
 
 interface ICoreAdapterConfiguration {
     function setRouters(address routerV2, address routerV3, address oneInchRouter) external;

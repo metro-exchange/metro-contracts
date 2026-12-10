@@ -253,7 +253,8 @@ redeploy_vault() {
 
 build_trees() {
   log "copying packages and applying staging/timers.patch"
-  mkdir -p "$WORK/xmetro" "$WORK/commission"
+  mkdir -p "$WORK/xmetro" "$WORK/commission" "$WORK/swap"
+  cp -R "$ROOT/packages/swap/src" "$WORK/swap/"
   for p in src script foundry.toml remappings.txt foundry.lock; do cp -R "$ROOT/packages/xmetro/$p" "$WORK/xmetro/"; done
   ln -s "$ROOT/packages/xmetro/lib" "$WORK/xmetro/lib"
   (cd "$WORK/xmetro" && git apply "$STAGING/timers.patch")
@@ -338,9 +339,20 @@ deploy_system() {
   script_sent "$vault_run"
   vault="$(jq -er 'first(.receipts[] | select(.contractAddress != null) | .contractAddress)' "$vault_run")"
 
+  log "packages/xmetro script/DeploySwapExecutor.s.sol"
+  (cd "$WORK/xmetro" && SWAP_EXECUTOR_OWNER="$OWNER" SWAP_EXECUTOR_ROUTER_V2="$router_v2" \
+    SWAP_EXECUTOR_ONEINCH_ROUTER="$ONEINCH_ROUTER" \
+    FOUNDRY_PROFILE=deploy forge script script/DeploySwapExecutor.s.sol:DeploySwapExecutor \
+    --rpc-url "$RPC_URL" --broadcast --slow "${SCRIPT_SIGNER[@]}") \
+    >>"$FORGE_LOG" 2>&1 || fail_log DeploySwapExecutor.s.sol
+  local executor_run="$WORK/xmetro/broadcast/DeploySwapExecutor.s.sol/$CHAIN_ID/run-latest.json" swap_executor
+  script_sent "$executor_run"
+  swap_executor="$(jq -er .swapExecutor "$WORK/xmetro/deployments/$CHAIN_ID/swap-executor.json")"
+
   log "packages/xmetro script/DeployMetroDistributor.s.sol"
   (cd "$WORK/xmetro" && DISTRIBUTOR_VERSION=1 DISTRIBUTOR_OWNER="$OWNER" DISTRIBUTOR_XMETRO="$xmetro" \
     DISTRIBUTOR_COMMISSION_VAULT="$vault" DISTRIBUTOR_FORWARDER="$ZERO" DISTRIBUTOR_OPERATORS="$STAGING_OPERATOR" \
+    DISTRIBUTOR_SWAP_EXECUTOR="$swap_executor" \
     FOUNDRY_PROFILE=deploy forge script script/DeployMetroDistributor.s.sol:DeployMetroDistributor \
     --rpc-url "$RPC_URL" --broadcast --slow "${SCRIPT_SIGNER[@]}") \
     >>"$FORGE_LOG" 2>&1 || fail_log DeployMetroDistributor.s.sol
@@ -366,6 +378,7 @@ deploy_system() {
   fi
   send "$distributor" "setForwarder(address)" "$forwarder" >/dev/null
   send "$xmetro" "setRewardDistributor(address)" "$distributor" >/dev/null
+  send "$swap_executor" "setCaller(address,bool)" "$distributor" true >/dev/null
   send "$forwarder" "unpause()" >/dev/null
 
   log "staging extras: Maple mock permission for the new adapter, METRO/USDC pool, forwarder funding"
@@ -389,6 +402,11 @@ deploy_system() {
   expect "CommissionVault.distributor" "$(call "$vault" "distributor()(address)")" "$distributor"
   expect "MetroDistributorV1.commissionVault" "$(call "$distributor" "commissionVault()(address)")" "$vault"
   expect "MetroDistributorV1.forwarder" "$(call "$distributor" "forwarder()(address)")" "$forwarder"
+  expect "MetroDistributorV1.swapExecutor" "$(call "$distributor" "swapExecutor()(address)")" "$swap_executor"
+  expect "SwapExecutor.owner" "$(call "$swap_executor" "owner()(address)")" "$OWNER"
+  expect "SwapExecutor.callers(distributor)" "$(call "$swap_executor" "callers(address)(bool)" "$distributor")" true
+  expect "SwapExecutor.routerV2" "$(call "$swap_executor" "routerV2()(address)")" "$router_v2"
+  expect "SwapExecutor.oneInchRouter" "$(call "$swap_executor" "oneInchRouter()(address)")" "$ONEINCH_ROUTER"
   expect "RateLimitedForwarder.recipient" "$(call "$forwarder" "recipient()(address)")" "$distributor"
   expect "RateLimitedForwarder.paused after unpause" "$(call "$forwarder" "paused()(bool)")" false
   expect "METRO.isMinter(owner)" "$(call "$metro" "isMinter(address)(bool)" "$OWNER")" false
@@ -412,6 +430,7 @@ deploy_system() {
     --arg proxy "$proxy" --argjson proxyBlock "$(broadcast_block "$deploy_run" "$proxy")" \
     --arg impl "$impl" --argjson implBlock "$(broadcast_block "$deploy_run" "$impl")" \
     --arg distributor "$distributor" --argjson distributorBlock "$(broadcast_block "$distributor_run" "$distributor")" \
+    --arg swapExecutor "$swap_executor" --argjson swapExecutorBlock "$(broadcast_block "$executor_run" "$swap_executor")" \
     --arg vault "$vault" --argjson vaultBlock "$(broadcast_block "$vault_run" "$vault")" \
     --arg forwarder "$forwarder" --argjson forwarderBlock "$(tx_block "$forwarder_tx")" \
     --arg pair "$pair" --argjson pairBlock "$(tx_block "$pool_tx")" \
@@ -425,6 +444,7 @@ deploy_system() {
         xMETRO: {address: $xmetro, deployBlock: $xmetroBlock},
         ThorMigrationEscrow: {address: $escrow, deployBlock: $escrowBlock},
         MetroDistributorV1: {address: $distributor, deployBlock: $distributorBlock},
+        SwapExecutor: {address: $swapExecutor, deployBlock: $swapExecutorBlock},
         XMetroDeFiAdapterProxy: {address: $proxy, deployBlock: $proxyBlock},
         XMetroDeFiAdapterImplementation: {address: $impl, deployBlock: $implBlock},
         CommissionVault: {address: $vault, deployBlock: $vaultBlock},
@@ -442,7 +462,7 @@ deploy_system() {
       forwarder: {dripRate: env.FORWARDER_DRIP_RATE, dripPeriod: (env.FORWARDER_DRIP_PERIOD | tonumber), maxReserve: env.FORWARDER_MAX_RESERVE},
       pools: {"METRO/USDC": {address: $pair, deployBlock: $pairBlock}}
     }')"
-  publish system "$system" "$deploy_run" "$distributor_run" "$vault_run" "$out"
+  publish system "$system" "$deploy_run" "$executor_run" "$distributor_run" "$vault_run" "$out"
 }
 
 case "$TARGET" in

@@ -8,11 +8,15 @@ import {MetroToken} from "../../src/metro.sol";
 import {xMETRO} from "../../src/xMETRO.sol";
 import {MetroDistributorBase} from "../../src/MetroDistributorBase.sol";
 import {MetroDistributorV1} from "../../src/MetroDistributorV1.sol";
+import {MetroDistributorV2} from "../../src/MetroDistributorV2.sol";
 import {ERC20Mintable} from "../mocks/ERC20Mintable.sol";
 import {MockCommissionVault} from "../mocks/MockCommissionVault.sol";
 import {MetroDistributorFixture} from "../mocks/MetroDistributorFixture.sol";
+import {MockOneInchExecutor, MockOneInchRouter} from "@metro/swap/test/mocks/MockOneInchRouter.sol";
 import {MockRateLimitedForwarder} from "../mocks/MockRateLimitedForwarder.sol";
-import {MetroDistributorV2Harness} from "../mocks/MetroDistributorV2Harness.sol";
+import {MockUniswapV2Router} from "@metro/swap/test/mocks/MockUniswapV2Router.sol";
+import {SwapData} from "@metro/swap/test/SwapData.sol";
+import {SwapExecutor} from "@metro/swap/src/SwapExecutor.sol";
 
 contract MetroDistributorInvariantTest is StdInvariant, MetroDistributorFixture {
     address internal constant DEAD = 0x000000000000000000000000000000000000dEaD;
@@ -20,16 +24,18 @@ contract MetroDistributorInvariantTest is StdInvariant, MetroDistributorFixture 
     xMETRO internal coreV1;
     xMETRO internal coreV2;
     MetroDistributorV1 internal v1;
-    MetroDistributorV2Harness internal v2;
+    MetroDistributorV2 internal v2;
     MockCommissionVault internal vault;
     MockRateLimitedForwarder internal forwarderV1;
     MockRateLimitedForwarder internal forwarderV2;
+    MockUniswapV2Router internal uniswapRouter;
+    MockOneInchRouter internal oneInchRouter;
+    SwapExecutor internal swapper;
     MetroDistributorHandler internal handler;
 
     address internal treasuryV1 = makeAddr("treasuryV1");
     address internal treasuryV2 = makeAddr("treasuryV2");
     address internal polVault = makeAddr("polVault");
-    address internal swapSink = makeAddr("swapSink");
 
     function setUp() public {
         _deployTokens();
@@ -37,7 +43,7 @@ contract MetroDistributorInvariantTest is StdInvariant, MetroDistributorFixture 
         coreV2 = _deployCoreWithStaker(1 ether);
 
         v1 = new MetroDistributorV1(address(coreV1), treasuryV1, polVault, address(this));
-        v2 = new MetroDistributorV2Harness(address(coreV2), treasuryV2, address(this), swapSink);
+        v2 = new MetroDistributorV2(address(coreV2), treasuryV2, address(this));
         coreV1.setRewardDistributor(address(v1));
         coreV2.setRewardDistributor(address(v2));
         vault = new MockCommissionVault(address(usdc), 0, address(v1));
@@ -46,21 +52,29 @@ contract MetroDistributorInvariantTest is StdInvariant, MetroDistributorFixture 
         forwarderV2 = new MockRateLimitedForwarder(address(usdc), address(v2));
         v1.setForwarder(address(forwarderV1));
         v2.setForwarder(address(forwarderV2));
+        uniswapRouter = new MockUniswapV2Router();
+        oneInchRouter = new MockOneInchRouter();
+        swapper = _deploySwapExecutor(v1, address(uniswapRouter), address(oneInchRouter));
+        _attachSwapExecutor(swapper, v2);
 
-        handler = new MetroDistributorHandler(v1, v2, usdc, metro, vault, forwarderV1, forwarderV2);
+        handler = new MetroDistributorHandler(
+            v1, v2, usdc, metro, vault, forwarderV1, forwarderV2, uniswapRouter, oneInchRouter
+        );
         usdc.transferOwnership(address(handler));
         metro.setMinter(address(handler), true);
         _handOver(v1);
         _handOver(v2);
 
         targetContract(address(handler));
-        bytes4[] memory selectors = new bytes4[](6);
+        bytes4[] memory selectors = new bytes4[](8);
         selectors[0] = handler.inject.selector;
         selectors[1] = handler.setReleasable.selector;
         selectors[2] = handler.setCommission.selector;
         selectors[3] = handler.setBucketBps.selector;
         selectors[4] = handler.distributeV1.selector;
         selectors[5] = handler.distributeV2.selector;
+        selectors[6] = handler.buybackV1.selector;
+        selectors[7] = handler.buybackV2.selector;
         targetSelector(FuzzSelector({addr: address(handler), selectors: selectors}));
     }
 
@@ -74,50 +88,72 @@ contract MetroDistributorInvariantTest is StdInvariant, MetroDistributorFixture 
     function invariant_V1UsdcIsNeverCreatedOrLost() public view {
         assertEq(
             usdc.balanceOf(address(coreV1)) + usdc.balanceOf(address(vault)) + usdc.balanceOf(treasuryV1)
-                + usdc.balanceOf(polVault) + usdc.balanceOf(address(v1)) + usdc.balanceOf(address(forwarderV1)),
+                + usdc.balanceOf(polVault) + usdc.balanceOf(address(v1)) + usdc.balanceOf(address(forwarderV1))
+                + usdc.balanceOf(address(uniswapRouter)),
             handler.injectedV1()
         );
     }
 
     function invariant_V2UsdcIsNeverCreatedOrLost() public view {
         assertEq(
-            usdc.balanceOf(address(coreV2)) + usdc.balanceOf(treasuryV2) + usdc.balanceOf(swapSink)
-                + usdc.balanceOf(address(v2)) + usdc.balanceOf(address(forwarderV2)),
+            usdc.balanceOf(address(coreV2)) + usdc.balanceOf(treasuryV2) + usdc.balanceOf(address(v2))
+                + usdc.balanceOf(address(forwarderV2)) + usdc.balanceOf(address(oneInchRouter)),
             handler.injectedV2()
         );
     }
 
-    function invariant_NoResidualAllowanceToXMetro() public view {
-        assertEq(usdc.allowance(address(v1), address(coreV1)), 0);
-        assertEq(usdc.allowance(address(v2), address(coreV2)), 0);
+    function invariant_PendingBuybackIsBackedByBalance() public view {
+        assertGe(usdc.balanceOf(address(v1)), v1.pendingBuyback());
+        assertGe(usdc.balanceOf(address(v2)), v2.pendingBuyback());
     }
 
-    function invariant_BurnedMetroEqualsBoughtMetro() public view {
-        assertEq(metro.balanceOf(DEAD), handler.totalMetroBought());
+    function invariant_NoResidualAllowances() public view {
+        assertEq(usdc.allowance(address(v1), address(coreV1)), 0);
+        assertEq(usdc.allowance(address(v2), address(coreV2)), 0);
+        assertEq(usdc.allowance(address(v1), address(swapper)), 0);
+        assertEq(usdc.allowance(address(v2), address(swapper)), 0);
+        assertEq(usdc.allowance(address(swapper), address(uniswapRouter)), 0);
+        assertEq(usdc.allowance(address(swapper), address(oneInchRouter)), 0);
+    }
+
+    function invariant_BoughtMetroReachesRecipients() public view {
+        assertEq(metro.balanceOf(polVault), handler.metroBoughtV1());
+        assertEq(metro.balanceOf(DEAD), handler.metroBoughtV2());
+        assertEq(metro.balanceOf(address(v1)) + metro.balanceOf(address(v2)), 0);
+    }
+
+    function invariant_SwapExecutorHoldsNoTokens() public view {
+        assertEq(usdc.balanceOf(address(swapper)) + metro.balanceOf(address(swapper)), 0);
     }
 }
 
 contract MetroDistributorHandler is Test {
     MetroDistributorV1 internal immutable v1;
-    MetroDistributorV2Harness internal immutable v2;
+    MetroDistributorV2 internal immutable v2;
     ERC20Mintable internal immutable usdc;
     MetroToken internal immutable metro;
     MockCommissionVault internal immutable vault;
     MockRateLimitedForwarder internal immutable forwarderV1;
     MockRateLimitedForwarder internal immutable forwarderV2;
+    MockUniswapV2Router internal immutable uniswapRouter;
+    MockOneInchRouter internal immutable oneInchRouter;
+    address internal immutable executor;
 
     uint256 public injectedV1;
     uint256 public injectedV2;
-    uint256 public totalMetroBought;
+    uint256 public metroBoughtV1;
+    uint256 public metroBoughtV2;
 
     constructor(
         MetroDistributorV1 v1_,
-        MetroDistributorV2Harness v2_,
+        MetroDistributorV2 v2_,
         ERC20Mintable usdc_,
         MetroToken metro_,
         MockCommissionVault vault_,
         MockRateLimitedForwarder forwarderV1_,
-        MockRateLimitedForwarder forwarderV2_
+        MockRateLimitedForwarder forwarderV2_,
+        MockUniswapV2Router uniswapRouter_,
+        MockOneInchRouter oneInchRouter_
     ) {
         v1 = v1_;
         v2 = v2_;
@@ -126,6 +162,9 @@ contract MetroDistributorHandler is Test {
         vault = vault_;
         forwarderV1 = forwarderV1_;
         forwarderV2 = forwarderV2_;
+        uniswapRouter = uniswapRouter_;
+        oneInchRouter = oneInchRouter_;
+        executor = address(new MockOneInchExecutor());
     }
 
     function inject(uint96 amountSeed, bool toV2, bool viaForwarder) external {
@@ -157,12 +196,28 @@ contract MetroDistributorHandler is Test {
         v1.distribute(bound(uint256(maxSeed), 0, 2_000_000e6));
     }
 
-    function distributeV2(uint96 maxSeed, uint96 metroOutSeed) external {
-        uint256 metroOut = bound(uint256(metroOutSeed), 1, 1_000 ether);
-        v2.setMetroOut(metroOut);
-        metro.mint(address(v2), metroOut);
-        uint256 metroBefore = metro.balanceOf(address(v2));
+    function distributeV2(uint96 maxSeed) external {
         v2.distribute(bound(uint256(maxSeed), 0, 2_000_000e6));
-        if (metro.balanceOf(address(v2)) < metroBefore) totalMetroBought += metroOut;
+    }
+
+    function buybackV1(uint96 amountSeed) external {
+        uint256 pending = v1.pendingBuyback();
+        if (pending == 0) return;
+        uint256 amount = bound(uint256(amountSeed), 1, pending);
+        metro.mint(address(uniswapRouter), amount * uniswapRouter.outPerIn());
+        metroBoughtV1 += v1.buyback(amount, 1, block.timestamp + 1, SwapData.v2(address(usdc), address(metro)));
+    }
+
+    function buybackV2(uint96 amountSeed) external {
+        uint256 pending = v2.pendingBuyback();
+        if (pending == 0) return;
+        uint256 amount = bound(uint256(amountSeed), 1, pending);
+        metro.mint(address(oneInchRouter), amount);
+        bytes memory data = SwapData.oneInch(
+            executor,
+            SwapData.description(address(usdc), address(metro), executor, address(v2.swapExecutor()), amount, 1),
+            hex"01"
+        );
+        metroBoughtV2 += v2.buyback(amount, 1, block.timestamp + 1, data);
     }
 }

@@ -4,6 +4,7 @@ pragma solidity 0.8.38;
 import {stdJson} from "forge-std/StdJson.sol";
 
 import {DeployMetroDistributor} from "../../script/DeployMetroDistributor.s.sol";
+import {DeploySwapExecutor} from "../../script/DeploySwapExecutor.s.sol";
 import {MetroDistributorBase} from "../../src/MetroDistributorBase.sol";
 import {MetroDistributorV1} from "../../src/MetroDistributorV1.sol";
 import {MetroDistributorV2} from "../../src/MetroDistributorV2.sol";
@@ -12,6 +13,9 @@ import {ERC20Mintable} from "../mocks/ERC20Mintable.sol";
 import {MockCommissionVault} from "../mocks/MockCommissionVault.sol";
 import {MetroDistributorFixture} from "../mocks/MetroDistributorFixture.sol";
 import {MockRateLimitedForwarder} from "../mocks/MockRateLimitedForwarder.sol";
+import {MockUniswapV2Router} from "@metro/swap/test/mocks/MockUniswapV2Router.sol";
+import {SwapData} from "@metro/swap/test/SwapData.sol";
+import {SwapExecutor} from "@metro/swap/src/SwapExecutor.sol";
 
 contract DeployMetroDistributorTest is MetroDistributorFixture {
     using stdJson for string;
@@ -26,12 +30,15 @@ contract DeployMetroDistributorTest is MetroDistributorFixture {
     XMetroCore internal core;
     MockCommissionVault internal vault;
     MockRateLimitedForwarder internal forwarder;
+    MockUniswapV2Router internal router;
+    SwapExecutor internal swapper;
 
     function setUp() public {
         _deployTokens();
         core = _deployCoreWithStaker(100 ether);
         vault = new MockCommissionVault(address(usdc), 50e6, makeAddr("old-distributor"));
         forwarder = new MockRateLimitedForwarder(address(usdc), makeAddr("old-distributor"));
+        router = new MockUniswapV2Router();
 
         vm.setEnv("EXPECTED_CHAIN_ID", vm.toString(block.chainid));
         vm.setEnv("DEPLOYER_PRIVATE_KEY", vm.toString(DEPLOYER_KEY));
@@ -41,12 +48,25 @@ contract DeployMetroDistributorTest is MetroDistributorFixture {
         vm.setEnv("DISTRIBUTOR_FORWARDER", vm.toString(address(forwarder)));
         vm.setEnv("DISTRIBUTOR_TREASURY", vm.toString(treasury));
         vm.setEnv("DISTRIBUTOR_POL_VAULT", vm.toString(polVault));
+        vm.setEnv("SWAP_EXECUTOR_OWNER", vm.toString(finalOwner));
+        vm.setEnv("SWAP_EXECUTOR_ROUTER_V2", vm.toString(address(router)));
         vm.setEnv("DISTRIBUTOR_MAX_COMMISSION_SPLIT_BPS", "1000");
         vm.setEnv("DISTRIBUTOR_OPERATORS", string.concat(vm.toString(operatorA), ",", vm.toString(operatorB)));
     }
 
     // vm.setEnv is process-wide; keep every scenario in one test so parallel tests cannot interleave env values.
     function test_DeploysBothVersionsAndOwnerBatchActivatesThem() public {
+        swapper = SwapExecutor(new DeploySwapExecutor().run());
+        assertEq(swapper.owner(), finalOwner);
+        assertEq(swapper.routerV2(), address(router));
+        assertEq(swapper.oneInchRouter(), address(0));
+        string memory executorJson =
+            vm.readFile(string.concat("deployments/", vm.toString(block.chainid), "/swap-executor.json"));
+        assertEq(executorJson.readAddress(".swapExecutor"), address(swapper));
+        assertEq(executorJson.readAddress(".owner"), finalOwner);
+        assertEq(executorJson.readAddress(".routerV2"), address(router));
+        vm.setEnv("DISTRIBUTOR_SWAP_EXECUTOR", vm.toString(address(swapper)));
+
         vm.setEnv("DISTRIBUTOR_VERSION", "1");
         MockCommissionVault wrongVault = new MockCommissionVault(address(new ERC20Mintable("X", "X", 6)), 0, address(0));
         vm.setEnv("DISTRIBUTOR_COMMISSION_VAULT", vm.toString(address(wrongVault)));
@@ -62,19 +82,13 @@ contract DeployMetroDistributorTest is MetroDistributorFixture {
         _executeOwnerBatch(v1);
         _distribute(v1);
         assertEq(usdc.balanceOf(address(vault)), 10e6);
-        assertEq(usdc.balanceOf(polVault), 22_500_000);
+        assertEq(usdc.balanceOf(polVault), 13_500_000);
 
         vm.setEnv("DISTRIBUTOR_VERSION", "2");
         MetroDistributorV2 v2 = MetroDistributorV2(new DeployMetroDistributor().run());
         _assertDeployment(v2, 2);
         assertEq(vm.readFile(_path(2)).readAddress(".polVault"), address(0));
         _executeOwnerBatch(v2);
-        usdc.mint(address(forwarder), 100e6);
-        vm.prank(operatorA);
-        vm.expectRevert(MetroDistributorV2.BuybackNotImplemented.selector);
-        v2.distribute(0);
-        vm.prank(finalOwner);
-        v2.setBucketBps(7_500, 2_500, 0);
         _distribute(v2);
     }
 
@@ -97,6 +111,8 @@ contract DeployMetroDistributorTest is MetroDistributorFixture {
         assertEq(json.readAddress(".treasury"), treasury);
         assertEq(json.readAddress(".pendingOwner"), finalOwner);
         assertEq(json.readUint(".plannedMaxCommissionSplitBps"), 1_000);
+        assertEq(address(distributor.swapExecutor()), address(swapper));
+        assertEq(json.readAddress(".swapExecutor"), address(swapper));
     }
 
     function _executeOwnerBatch(MetroDistributorBase distributor) internal {
@@ -105,6 +121,7 @@ contract DeployMetroDistributorTest is MetroDistributorFixture {
         vault.setDistributor(address(distributor));
         distributor.setCommissionVault(address(vault));
         distributor.setMaxCommissionSplitBps(1_000);
+        swapper.setCaller(address(distributor), true);
         vm.stopPrank();
         core.setRewardDistributor(address(distributor));
         forwarder.setRecipient(address(distributor));
@@ -116,7 +133,13 @@ contract DeployMetroDistributorTest is MetroDistributorFixture {
         vm.prank(operatorA);
         distributor.distribute(0);
         assertGt(usdc.balanceOf(address(core)), coreBefore);
-        assertEq(usdc.balanceOf(address(distributor)), 0);
+        uint256 pending = distributor.pendingBuyback();
+        assertEq(usdc.balanceOf(address(distributor)), pending);
+
+        metro.mint(address(router), pending * router.outPerIn());
+        vm.prank(operatorA);
+        distributor.buyback(pending, 1, block.timestamp + 1, SwapData.v2(address(usdc), address(metro)));
+        assertEq(distributor.pendingBuyback(), 0);
     }
 
     function _path(uint256 version) internal view returns (string memory) {

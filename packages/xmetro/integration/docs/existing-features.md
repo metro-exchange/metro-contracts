@@ -16,6 +16,7 @@ The new system uses an immutable xMETRO user entrypoint and an upgradeable DeFi 
 | `distribute(amount)` | RewardDistributor | Operator approves its USDC to Distributor |
 | `distributeFromBalance(amount)` | RewardDistributor | Uses USDC already held by Distributor |
 | `distribute(maxAmount)` | MetroDistributor V1/V2 | No approval; pulls from the forwarder and uses USDC already held by the distributor (`0` = no cap) |
+| `buyback(amountIn,minMetroOut,deadline,swapData)` | MetroDistributor V1/V2 | No approval; swaps set-aside USDC (`pendingBuyback()`) to METRO and sends it to the POL vault (V1) or burn address (V2) |
 
 Users do not approve the Adapter or Commission Vault for reward USDC. Keeper and reward operator are independent permissions even if one wallet holds both. Use integer smallest units: METRO/xMETRO have 18 decimals, USDC has 6, and output tokens use their on-chain `decimals()`. Time arguments are Unix seconds.
 

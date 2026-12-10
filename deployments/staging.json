@@ -259,7 +259,12 @@
       "contracts.CommissionVault": "0xf8f6cf326519Bc798c1F6f62fbBa255120f2F610",
       "contracts.RateLimitedForwarder": "0x72622138fe7A143131b499506849BD28B4Ea8934",
       "pools.METRO/USDC": "0x0F4B729be4bff21786864adda68C887df3cc1CBD",
-      "sourceCommit": "7055aa0"
+      "sourceCommit": "7055aa0",
+      "contracts.MetroDistributorV1Buyback": "0x107b3cc630787E9b72ECc08cC5c034F4a9967743"
+    },
+    "distributor-2026-12-02": {
+      "MetroDistributorV1": "0xBf27f44597DaCaC46dEd0C51c9b5919670663481",
+      "sourceCommit": "3ae2c78"
     },
     "uthor-2026-12-02": {
       "thorVaults.uTHOR": "0x5E7140c6C90AfaEC8068088cbeeF6F9d5399736A",
@@ -279,7 +284,8 @@
       "contracts.CommissionVault": "0xa465928ea4cdbb9bfc592f6ae3a6af44da0aa97e",
       "contracts.RateLimitedForwarder": "0x089F687dD9Dfb22F0467dA5A184B3e4dfb87A973",
       "pools.METRO/USDC": "0x7F83Af2AE4Af28b5d3DdB94fFcF79C35b8Edf07C",
-      "sourceCommit": "3ae2c78"
+      "sourceCommit": "3ae2c78",
+      "contracts.MetroDistributorV1Buyback": "0x6A840e90320945b3b999a75A93B2c18EB552AF55"
     },
     "system-2026-12-10": {
       "contracts.METRO": "0x7751143DD518536672042F17618B8D3a6CF9AdA6",

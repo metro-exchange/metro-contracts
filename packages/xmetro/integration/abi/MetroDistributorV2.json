@@ -29,6 +29,53 @@
   },
   {
     "type": "function",
+    "name": "burnAddress",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "buyback",
+    "inputs": [
+      {
+        "name": "amountIn",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "minMetroOut",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "deadline",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "swapData",
+        "type": "bytes",
+        "internalType": "bytes"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "metroOut",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "buybackBps",
     "inputs": [],
     "outputs": [
@@ -139,6 +186,19 @@
   },
   {
     "type": "function",
+    "name": "pendingBuyback",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "pendingOwner",
     "inputs": [],
     "outputs": [
@@ -208,9 +268,22 @@
         "internalType": "uint16"
       },
       {
-        "name": "buyback",
+        "name": "buyback_",
         "type": "uint16",
         "internalType": "uint16"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "setBurnAddress",
+    "inputs": [
+      {
+        "name": "newBurnAddress",
+        "type": "address",
+        "internalType": "address"
       }
     ],
     "outputs": [],
@@ -275,6 +348,19 @@
   },
   {
     "type": "function",
+    "name": "setSwapExecutor",
+    "inputs": [
+      {
+        "name": "newExecutor",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "setTreasury",
     "inputs": [
       {
@@ -295,6 +381,19 @@
         "name": "",
         "type": "uint16",
         "internalType": "uint16"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "swapExecutor",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "contract ISwapExecutor"
       }
     ],
     "stateMutability": "view"
@@ -378,8 +477,33 @@
   },
   {
     "type": "event",
+    "name": "BurnAddressUpdated",
+    "inputs": [
+      {
+        "name": "oldBurnAddress",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "newBurnAddress",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "BuybackExecuted",
     "inputs": [
+      {
+        "name": "recipient",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
       {
         "name": "usdcIn",
         "type": "uint256",
@@ -560,19 +684,6 @@
   },
   {
     "type": "event",
-    "name": "MetroBurned",
-    "inputs": [
-      {
-        "name": "amount",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
     "name": "OperatorUpdated",
     "inputs": [
       {
@@ -655,6 +766,25 @@
   },
   {
     "type": "event",
+    "name": "SwapExecutorUpdated",
+    "inputs": [
+      {
+        "name": "oldExecutor",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "newExecutor",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "TokensRescued",
     "inputs": [
       {
@@ -718,7 +848,7 @@
   },
   {
     "type": "error",
-    "name": "BuybackNotImplemented",
+    "name": "BuybackExceedsPending",
     "inputs": []
   },
   {
@@ -816,12 +946,32 @@
   },
   {
     "type": "error",
+    "name": "SlippageExceeded",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "SwapExecutorNotContract",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "SwapExecutorNotSet",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "UnauthorizedOperator",
     "inputs": []
   },
   {
     "type": "error",
     "name": "ZeroAmount",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "ZeroBurnAddress",
     "inputs": []
   },
   {

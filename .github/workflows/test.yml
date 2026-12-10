@@ -87,11 +87,13 @@ jobs:
             src/MetroDistributorV1.sol \
             src/MetroDistributorV2.sol \
             script/DeployMetroDistributor.s.sol \
+            script/DeploySwapExecutor.s.sol \
             test/mocks/MockRateLimitedForwarder.sol \
-            test/mocks/MetroDistributorV2Harness.sol \
             test/mocks/MetroDistributorFixture.sol \
             test/unit/MetroDistributorV1.t.sol \
             test/unit/MetroDistributorV2.t.sol \
+            test/unit/MetroDistributorBuyback.t.sol \
+            test/fork-v2/mainnet/DistributorBuyback.t.sol \
             test/fuzz/MetroDistributor.fuzz.t.sol \
             test/invariant/MetroDistributor.invariant.t.sol \
             test/deployment/DeployMetroDistributor.t.sol
@@ -119,7 +121,7 @@ jobs:
 
       - name: Check MetroDistributor ABI exports
         run: |
-          for contract in MetroDistributorV1 MetroDistributorV2; do
+          for contract in MetroDistributorV1 MetroDistributorV2 SwapExecutor; do
             diff <(FOUNDRY_PROFILE=regression forge inspect "$contract" abi --json | jq -S .) \
               <(jq -S . "integration/abi/$contract.json")
           done
@@ -133,6 +135,33 @@ jobs:
           node --check integration/examples/user-actions.mjs
           node --check integration/examples/backend-actions.mjs
           node --check script/run-mainnet-fork-gas.mjs
+
+  swap:
+    name: Swap executor
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/swap
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@908c540300062bd5a7e473851cdb4282204cee09 # v1.9.1
+        with:
+          version: v1.7.1
+
+      - name: Install dependencies
+        run: |
+          forge install foundry-rs/forge-std@v1.12.0
+          forge install OpenZeppelin/openzeppelin-contracts@v5.5.0
+
+      - name: Run Forge fmt
+        run: forge fmt --check
+
+      - name: Run tests
+        run: forge test -vv
 
   commission:
     name: Commission contracts

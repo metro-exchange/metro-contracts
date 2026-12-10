@@ -19,6 +19,7 @@ contract DeployMetroDistributor is Script {
         address forwarder;
         address treasury;
         address polVault;
+        address swapExecutor;
         uint256 maxCommissionSplitBps;
         address[] operators;
     }
@@ -33,6 +34,7 @@ contract DeployMetroDistributor is Script {
             ? MetroDistributorBase(new MetroDistributorV1(input.xMetro, input.treasury, input.polVault, input.deployer))
             : MetroDistributorBase(new MetroDistributorV2(input.xMetro, input.treasury, input.deployer));
         if (input.forwarder != address(0)) distributor.setForwarder(input.forwarder);
+        if (input.swapExecutor != address(0)) distributor.setSwapExecutor(input.swapExecutor);
         for (uint256 i; i < input.operators.length; ++i) {
             distributor.setOperator(input.operators[i], true);
         }
@@ -56,6 +58,7 @@ contract DeployMetroDistributor is Script {
         i.forwarder = vm.envOr("DISTRIBUTOR_FORWARDER", address(0));
         i.treasury = vm.envAddress("DISTRIBUTOR_TREASURY");
         if (i.version == 1) i.polVault = vm.envAddress("DISTRIBUTOR_POL_VAULT");
+        i.swapExecutor = vm.envOr("DISTRIBUTOR_SWAP_EXECUTOR", address(0));
         i.maxCommissionSplitBps = vm.envUint("DISTRIBUTOR_MAX_COMMISSION_SPLIT_BPS");
         i.operators = vm.envOr("DISTRIBUTOR_OPERATORS", ",", new address[](0));
 
@@ -86,6 +89,7 @@ contract DeployMetroDistributor is Script {
         vm.serializeAddress(obj, "forwarder", i.forwarder);
         vm.serializeAddress(obj, "treasury", i.treasury);
         vm.serializeAddress(obj, "operators", i.operators);
+        vm.serializeAddress(obj, "swapExecutor", i.swapExecutor);
         string memory json = vm.serializeAddress(obj, "polVault", i.polVault);
         vm.writeJson(json, string.concat(dir, "/metro-distributor-v", vm.toString(i.version), ".json"));
     }
@@ -93,10 +97,6 @@ contract DeployMetroDistributor is Script {
     function _logOwnerBatch(Input memory i, MetroDistributorBase distributor) internal pure {
         console2.log("MetroDistributor version", i.version);
         console2.log("MetroDistributor", address(distributor));
-        if (i.version == 2) {
-            console2.log("V2 distribute reverts with BuybackNotImplemented while buybackBps is above 0.");
-            console2.log("Until the swap is implemented, add distributor.setBucketBps(7500, 2500, 0) to the batch.");
-        }
         console2.log("Owner batch, in order:");
         if (i.owner != i.deployer) console2.log("- distributor.acceptOwnership()");
         console2.log("- CommissionVault(%s).setDistributor(%s)", i.commissionVault, address(distributor));
@@ -105,6 +105,9 @@ contract DeployMetroDistributor is Script {
         console2.log("- xMETRO(%s).setRewardDistributor(%s)", i.xMetro, address(distributor));
         if (i.forwarder != address(0)) {
             console2.log("- Forwarder(%s).setRecipient(%s)", i.forwarder, address(distributor));
+        }
+        if (i.swapExecutor != address(0)) {
+            console2.log("- SwapExecutor(%s).setCaller(%s, true)", i.swapExecutor, address(distributor));
         }
     }
 }

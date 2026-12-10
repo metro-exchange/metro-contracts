@@ -22,7 +22,6 @@ contract MetroDistributorV1 is MetroDistributorBase {
     event PolVaultUpdated(address indexed oldPolVault, address indexed newPolVault);
     event PolVaultFunded(address indexed polVault, uint256 amount);
     event PolBuybackAllocated(uint256 amount);
-    event PolLiquidityAllocated(uint256 amount);
 
     constructor(address xMetro_, address treasury_, address polVault_, address owner_)
         MetroDistributorBase(xMetro_, treasury_, owner_)
@@ -38,13 +37,21 @@ contract MetroDistributorV1 is MetroDistributorBase {
         return (TREASURY_BPS, POL_BUYBACK_BPS + POL_LIQUIDITY_BPS);
     }
 
-    function _routeMarketSupport(uint256 amount, uint256 remainder) internal override {
+    function _allocateMarketSupport(uint256 amount, uint256 remainder)
+        internal
+        override
+        returns (uint256 buybackAmount)
+    {
+        buybackAmount = Math.mulDiv(remainder, POL_BUYBACK_BPS, BPS_DENOMINATOR);
+        uint256 liquidityAmount = amount - buybackAmount;
         address vault = polVault;
-        rewardToken.safeTransfer(vault, amount);
-        uint256 buybackAmount = Math.mulDiv(remainder, POL_BUYBACK_BPS, BPS_DENOMINATOR);
-        emit PolVaultFunded(vault, amount);
-        emit PolBuybackAllocated(buybackAmount);
-        emit PolLiquidityAllocated(amount - buybackAmount);
+        rewardToken.safeTransfer(vault, liquidityAmount);
+        emit PolVaultFunded(vault, liquidityAmount);
+        if (buybackAmount != 0) emit PolBuybackAllocated(buybackAmount);
+    }
+
+    function _buybackRecipient() internal view override returns (address) {
+        return polVault;
     }
 
     function _setPolVault(address newPolVault) private {

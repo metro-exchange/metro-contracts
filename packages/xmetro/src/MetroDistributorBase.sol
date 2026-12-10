@@ -9,6 +9,8 @@ import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step.sol";
 import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
 
+import {ISwapExecutor} from "@metro/swap/src/ISwapExecutor.sol";
+
 interface IxMETRO {
     function depositRewards(uint256 amount) external;
     function rewardToken() external view returns (IERC20);
@@ -44,6 +46,10 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
     error CommissionVaultPaused();
     error ForwarderTokenMismatch();
     error InvalidRecipient();
+    error BuybackExceedsPending();
+    error SwapExecutorNotSet();
+    error SwapExecutorNotContract();
+    error SlippageExceeded();
 
     using SafeERC20 for IERC20;
 
@@ -51,6 +57,7 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
 
     IxMETRO public immutable xMETRO;
     IERC20 public immutable rewardToken;
+    IERC20 public immutable metro;
 
     mapping(address => bool) public operators;
 
@@ -58,12 +65,15 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
     uint16 public maxCommissionSplitBps;
     IRateLimitedForwarder public forwarder;
     address public treasury;
+    uint256 public pendingBuyback;
+    ISwapExecutor public swapExecutor;
 
     event OperatorUpdated(address indexed operator, bool allowed);
     event CommissionVaultUpdated(address indexed oldVault, address indexed newVault);
     event MaxCommissionSplitBpsUpdated(uint16 oldBps, uint16 newBps);
     event ForwarderUpdated(address indexed oldForwarder, address indexed newForwarder);
     event TreasuryUpdated(address indexed oldTreasury, address indexed newTreasury);
+    event SwapExecutorUpdated(address indexed oldExecutor, address indexed newExecutor);
     event TokensRescued(address indexed token, address indexed to, uint256 amount);
     event ForwarderPulled(address indexed forwarder, uint256 amount);
     event CommissionToppedUp(address indexed vault, uint256 amount);
@@ -79,11 +89,13 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
         uint256 marketSupportAmount,
         uint64 timestamp
     );
+    event BuybackExecuted(address indexed recipient, uint256 usdcIn, uint256 metroOut);
 
     constructor(address xMetro_, address treasury_, address owner_) Ownable(owner_) {
         require(xMetro_ != address(0), ZeroXMetro());
         xMETRO = IxMETRO(xMetro_);
         rewardToken = IxMETRO(xMetro_).rewardToken();
+        metro = IxMETRO(xMetro_).METRO();
         _setTreasury(treasury_);
     }
 
@@ -132,23 +144,33 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
         _setTreasury(newTreasury);
     }
 
+    function setSwapExecutor(address newExecutor) external onlyOwner {
+        require(newExecutor == address(0) || newExecutor.code.length != 0, SwapExecutorNotContract());
+        emit SwapExecutorUpdated(address(swapExecutor), newExecutor);
+        swapExecutor = ISwapExecutor(newExecutor);
+    }
+
     function rescueTokens(address token, address to, uint256 amount) external onlyOwner {
         require(to != address(0), InvalidRecipient());
         IERC20(token).safeTransfer(to, amount);
+        if (token == address(rewardToken)) {
+            pendingBuyback = Math.min(pendingBuyback, rewardToken.balanceOf(address(this)));
+        }
         emit TokensRescued(token, to, amount);
     }
 
     function distribute(uint256 maxAmount) external onlyOperator nonReentrant {
         IRateLimitedForwarder source = forwarder;
-        uint256 grossAmount = rewardToken.balanceOf(address(this));
+        uint256 balance = rewardToken.balanceOf(address(this));
         if (address(source) != address(0)) {
             source.tryForward();
             uint256 balanceAfterPull = rewardToken.balanceOf(address(this));
-            if (balanceAfterPull != grossAmount) {
-                emit ForwarderPulled(address(source), balanceAfterPull - grossAmount);
-                grossAmount = balanceAfterPull;
+            if (balanceAfterPull != balance) {
+                emit ForwarderPulled(address(source), balanceAfterPull - balance);
+                balance = balanceAfterPull;
             }
         }
+        uint256 grossAmount = balance - pendingBuyback;
         if (maxAmount != 0) grossAmount = Math.min(grossAmount, maxAmount);
         require(grossAmount != 0, ZeroAmount());
 
@@ -165,7 +187,7 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
             emit TreasuryPaid(recipient, treasuryAmount);
         }
 
-        if (marketSupportAmount != 0) _routeMarketSupport(marketSupportAmount, remainder);
+        if (marketSupportAmount != 0) pendingBuyback += _allocateMarketSupport(marketSupportAmount, remainder);
 
         uint64 timestamp = uint64(block.timestamp);
         if (stakerAmount != 0) {
@@ -180,9 +202,35 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
         );
     }
 
+    function buyback(uint256 amountIn, uint256 minMetroOut, uint256 deadline, bytes calldata swapData)
+        external
+        onlyOperator
+        nonReentrant
+        returns (uint256 metroOut)
+    {
+        require(amountIn != 0 && minMetroOut != 0, ZeroAmount());
+        require(amountIn <= pendingBuyback, BuybackExceedsPending());
+        ISwapExecutor executor = swapExecutor;
+        require(address(executor) != address(0), SwapExecutorNotSet());
+        pendingBuyback -= amountIn;
+
+        uint256 metroBefore = metro.balanceOf(address(this));
+        rewardToken.forceApprove(address(executor), amountIn);
+        executor.swap(rewardToken, metro, amountIn, minMetroOut, deadline, swapData);
+        rewardToken.forceApprove(address(executor), 0);
+        metroOut = metro.balanceOf(address(this)) - metroBefore;
+        require(metroOut >= minMetroOut, SlippageExceeded());
+
+        address recipient = _buybackRecipient();
+        metro.safeTransfer(recipient, metroOut);
+        emit BuybackExecuted(recipient, amountIn, metroOut);
+    }
+
     function _bucketBps() internal view virtual returns (uint256 treasuryBps, uint256 marketSupportBps);
 
-    function _routeMarketSupport(uint256 amount, uint256 remainder) internal virtual;
+    function _allocateMarketSupport(uint256 amount, uint256 remainder) internal virtual returns (uint256 buybackAmount);
+
+    function _buybackRecipient() internal view virtual returns (address);
 
     function _topUpCommission(uint256 grossAmount) private returns (uint256 commissionAmount) {
         uint16 splitBps = maxCommissionSplitBps;
