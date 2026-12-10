@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
-pragma solidity 0.8.38;
+pragma solidity ^0.8.26;
 
-import {ERC20Mintable} from "xmetro-mocks/ERC20Mintable.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {TestThorVault} from "./TestThorVault.sol";
 
-/// @notice Staging stand-in for yTHOR, migrated to METRO. Only the owner can mint.
-contract TestYTHOR is ERC20Mintable {
-    constructor() ERC20Mintable("Test yTHOR", "TestYTHOR", 18) {}
+/// @notice Staging copy of THORSwap's yTHOR, migrated to METRO: THOR staked for USDC rewards, which anyone adds with addRewards.
+contract TestYTHOR is TestThorVault {
+    constructor(IERC20 thor, IERC20 usdc) TestThorVault(thor, usdc, "YieldTHOR", "yTHOR") {}
 }

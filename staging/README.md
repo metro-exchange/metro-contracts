@@ -9,7 +9,7 @@ Nothing in this folder changes the production contracts. Staging builds from the
 | | Production (Ethereum) | Staging (Base) |
 |---|---|---|
 | Timers | Source values | Shortened by [`timers.patch`](timers.patch) at build time |
-| Tokens | Real USDC, THOR, yTHOR, vTHOR, uTHOR | Owner-mintable test tokens, test uTHOR/vTHOR vaults, a faucet |
+| Tokens | Real USDC, THOR, yTHOR, vTHOR, uTHOR | Owner-mintable test tokens, test yTHOR/uTHOR/vTHOR vaults, a faucet |
 | Aave, Maple | Real protocols | Mocks from `packages/xmetro/test/mocks` |
 | Uniswap V2/V3, 1inch | Real routers | Real Base routers; V2 pools seeded with test tokens |
 | Owner | Safe | The "xMetro mgmt" wallet `0x0D5b2b90dc75D4c084590a24385EB2bAe714Dc4a` (seed in 1Password) |
@@ -27,7 +27,7 @@ Timer values in staging:
 
 ## Two layers
 
-- **Fixtures**: test tokens, protocol mocks, uTHOR/vTHOR, the faucet and the USDC pools for the swap outputs. Testers hold balances in them, so they are rarely redeployed. Deployed by [`script/DeployFixtures.s.sol`](script/DeployFixtures.s.sol).
+- **Fixtures**: test tokens, protocol mocks, yTHOR/uTHOR/vTHOR, the faucet and the USDC pools for the swap outputs. Testers hold balances in them, so they are rarely redeployed. Deployed by [`script/DeployFixtures.s.sol`](script/DeployFixtures.s.sol).
 - **System**: METRO, xMETRO, ThorMigrationEscrow, the DeFi adapter, MetroDistributorV1, CommissionVault, RateLimitedForwarder and the METRO/USDC pool. Redeploy it when the contracts change. It reuses the fixtures recorded in `deployments/staging.json`.
 
 `deployments/staging.json` records each layer, the source commit of the system, deploy blocks for indexers, and older addresses under `retired`.
@@ -38,14 +38,15 @@ Each staging-only contract has its own file in [`contracts/`](contracts):
 
 | Contract | Stands in for |
 |---|---|
-| `TestUSDC`, `TestTHOR`, `TestYTHOR` | USDC, THOR, yTHOR |
+| `TestUSDC`, `TestTHOR` | USDC, THOR |
 | `TestUSDT`, `TestWBTC`, `TestGHO`, `TestXAUT` | Reward swap outputs |
 | `TestExtraToken` | A token outside the swap allowlist |
+| `TestYTHOR` | yTHOR: staked THOR paying USDC, which anyone adds with `addRewards` |
 | `TestUTHOR` | uTHOR: staked THOR paying USDC, which anyone adds with `addRewards` |
 | `TestVTHOR` | vTHOR: staked THOR |
 | `TestTokenFaucet` | Hands out THOR, yTHOR, USDC, uTHOR and vTHOR to testers |
 
-The tokens extend `ERC20Mintable` (owner-only mint) and the vaults extend `TestThorVault` (ERC-4626 over TestTHOR). The Aave, Maple and syrupUSDC mocks are the ones the xmetro tests use, imported from `packages/xmetro/test/mocks`.
+The tokens extend `ERC20Mintable` (owner-only mint) and the vaults (yTHOR, uTHOR, vTHOR) extend `TestThorVault` (ERC-4626 over TestTHOR). The Aave, Maple and syrupUSDC mocks are the ones the xmetro tests use, imported from `packages/xmetro/test/mocks`.
 
 ## Deploying
 
@@ -65,6 +66,8 @@ staging/script/deploy.sh fixtures          # rehearse a fixtures rebuild
 staging/script/deploy.sh fixtures --live
 staging/script/deploy.sh uthor             # rehearse replacing uTHOR alone, and the faucet, which holds its address
 staging/script/deploy.sh uthor --live
+staging/script/deploy.sh ythor             # rehearse replacing yTHOR alone, and the faucet, which holds its address
+staging/script/deploy.sh ythor --live      # then a system deploy: the escrow holds the yTHOR address too
 ```
 
 Always run the rehearsal first. It starts `anvil` on a fork of Base, deploys as the staging owner and writes the result to `staging/output/<layer>-rehearsal.json`. Set `BASE_RPC_URL` to a private RPC; the public one rate-limits.
@@ -109,7 +112,7 @@ Then run the rehearsal. It compares the deployed xMETRO code with the patched bu
 
 ## Faucet and test vaults
 
-The faucet never mints: the owner tops it up by minting test tokens straight to it, and can tune or drain it.
+The faucet never mints: the owner tops it up by minting test THOR and USDC straight to it, and can tune or drain it. yTHOR, uTHOR and vTHOR are THOR it deposits into the vault for the claimer, so it never holds vault shares and takes no part of the vault rewards.
 
 ```bash
 cast send <token> "mint(address,uint256)" <faucet> <amount> --rpc-url base --mnemonic <file>
@@ -119,4 +122,6 @@ cast send <faucet> "setCooldown(uint32)" 300
 cast send <faucet> "withdraw(address,address,uint256)" <token> <to> <amount>
 ```
 
-uTHOR pays TestUSDC to its holders when anyone calls `addRewards(amount)`, from the caller's own TestUSDC after an `approve`; vTHOR pays nothing. The faucet's uTHOR address is fixed, so `deploy.sh uthor` replaces both: the new faucet copies the old one's amounts, spread and cooldown and gets freshly minted stock. The old faucet and vault stay as they are: testers' uTHOR there still redeems, and the app keeps using them until it moves to the new addresses.
+yTHOR and uTHOR pay TestUSDC to their holders when anyone calls `addRewards(amount)`, from the caller's own TestUSDC after an `approve`; vTHOR pays nothing. The faucet's vault addresses are fixed, so `deploy.sh uthor` and `deploy.sh ythor` replace the vault and the faucet together: the new faucet copies the old one's amounts, spread and cooldown and gets freshly minted stock. The old faucet and vault stay as they are: testers' shares there still redeem, and the app keeps using them until it moves to the new addresses.
+
+The escrow takes yTHOR, and its yTHOR address is fixed too, so `deploy.sh ythor --live` is followed by `deploy.sh system --live`, which deploys a new escrow against the new yTHOR.

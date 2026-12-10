@@ -19,7 +19,6 @@ contract RedeployUThor is Script {
         address owner = vm.envAddress("STAGING_OWNER");
         TestTokenFaucet old = TestTokenFaucet(vm.envAddress("OLD_FAUCET"));
         IERC20 thor = old.thor();
-        IERC20 yThor = old.yThor();
         IERC20 usdc = old.usdc();
         uint256[5] memory baseAmounts;
         for (uint256 i; i < baseAmounts.length; ++i) {
@@ -29,10 +28,9 @@ contract RedeployUThor is Script {
         vm.startBroadcast(owner);
         TestUTHOR uThor = new TestUTHOR(thor, usdc);
         TestTokenFaucet faucet = new TestTokenFaucet(
-            owner, thor, yThor, uThor, old.vThor(), usdc, baseAmounts, old.spreadBps(), old.cooldown()
+            owner, thor, old.yThor(), uThor, old.vThor(), usdc, baseAmounts, old.spreadBps(), old.cooldown()
         );
         ERC20Mintable(address(thor)).mint(address(faucet), 10_000_000e18);
-        ERC20Mintable(address(yThor)).mint(address(faucet), 5_000_000e18);
         ERC20Mintable(address(usdc)).mint(address(faucet), 1_000_000e6);
         vm.stopBroadcast();
 
