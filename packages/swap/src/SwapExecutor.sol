@@ -66,9 +66,6 @@ contract SwapExecutor is ISwapExecutor, Ownable2Step, ReentrancyGuardTransient {
 
     event CallerUpdated(address indexed caller, bool allowed);
     event RoutersUpdated(address indexed routerV2, address indexed oneInchRouter);
-    event Swapped(
-        address indexed caller, IERC20 indexed tokenIn, IERC20 indexed tokenOut, uint256 amountIn, uint256 amountOut
-    );
 
     constructor(address owner_, address routerV2_, address oneInchRouter_) Ownable(owner_) {
         _setRouters(routerV2_, oneInchRouter_);
@@ -98,14 +95,13 @@ contract SwapExecutor is ISwapExecutor, Ownable2Step, ReentrancyGuardTransient {
         uint256 minAmountOut,
         uint256 deadline,
         bytes calldata swapData
-    ) external nonReentrant returns (uint256 amountOut) {
+    ) external nonReentrant {
         if (!callers[msg.sender]) revert UnauthorizedCaller();
-        (bytes32 domain, uint8 dexType, uint256 maxIn, bytes memory routeData) =
+        (bytes32 domain, uint8 dexType,, bytes memory routeData) =
             abi.decode(swapData, (bytes32, uint8, uint256, bytes));
-        if (
-            domain != SWAP_DATA_DOMAIN || amountIn == 0 || amountIn > maxIn || minAmountOut == 0
-                || deadline <= block.timestamp
-        ) revert InvalidSwapRequest();
+        if (domain != SWAP_DATA_DOMAIN || amountIn == 0 || minAmountOut == 0 || deadline <= block.timestamp) {
+            revert InvalidSwapRequest();
+        }
 
         Request memory request = Request(tokenIn, tokenOut, amountIn, minAmountOut, deadline);
         uint256 outBefore = tokenOut.balanceOf(address(this));
@@ -116,13 +112,12 @@ contract SwapExecutor is ISwapExecutor, Ownable2Step, ReentrancyGuardTransient {
         else if (dexType == DEX_ONEINCH) reported = _swapOneInch(request, oneInchRouter, routeData);
         else revert InvalidSwapRequest();
 
-        amountOut = tokenOut.balanceOf(address(this)) - outBefore;
+        uint256 amountOut = tokenOut.balanceOf(address(this)) - outBefore;
         if (inBefore - tokenIn.balanceOf(address(this)) != amountIn || reported != amountOut) {
             revert SwapAccountingMismatch();
         }
         if (amountOut < minAmountOut) revert SlippageExceeded();
         tokenOut.safeTransfer(msg.sender, amountOut);
-        emit Swapped(msg.sender, tokenIn, tokenOut, amountIn, amountOut);
     }
 
     function _setRouters(address routerV2_, address oneInchRouter_) private {

@@ -11,5 +11,5 @@ interface ISwapExecutor {
         uint256 minAmountOut,
         uint256 deadline,
         bytes calldata swapData
-    ) external returns (uint256 amountOut);
+    ) external;
 }

@@ -47,7 +47,7 @@ contract MetroDistributorV1 is MetroDistributorBase {
         address vault = polVault;
         rewardToken.safeTransfer(vault, liquidityAmount);
         emit PolVaultFunded(vault, liquidityAmount);
-        emit PolBuybackAllocated(buybackAmount);
+        if (buybackAmount != 0) emit PolBuybackAllocated(buybackAmount);
     }
 
     function _buybackRecipient() internal view override returns (address) {

@@ -208,7 +208,7 @@ abstract contract MetroDistributorBase is Ownable2Step, ReentrancyGuardTransient
         nonReentrant
         returns (uint256 metroOut)
     {
-        require(amountIn != 0, ZeroAmount());
+        require(amountIn != 0 && minMetroOut != 0, ZeroAmount());
         require(amountIn <= pendingBuyback, BuybackExceedsPending());
         ISwapExecutor executor = swapExecutor;
         require(address(executor) != address(0), SwapExecutorNotSet());

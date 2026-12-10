@@ -4,7 +4,7 @@
 
 ```solidity
 usdc.forceApprove(address(executor), amountIn);
-uint256 amountOut = executor.swap(usdc, metro, amountIn, minOut, deadline, swapData);
+executor.swap(usdc, metro, amountIn, minOut, deadline, swapData);
 ```
 
 `swap` pulls `amountIn` of `tokenIn` from the caller, swaps, and sends the measured `tokenOut` gain back to the caller. The executor holds no tokens between calls. Consumers import `src/ISwapExecutor.sol`.
@@ -16,14 +16,14 @@ Owner functions (`Ownable2Step`):
 | `setCaller(caller, allowed)` | Adds or removes a contract from the whitelist. `swap` reverts with `UnauthorizedCaller` for any other sender. |
 | `setRouters(routerV2, oneInchRouter)` | Each must be `address(0)` (route disabled) or a contract (`RouterNotContract`). Also set in the constructor. |
 
-`swapData = abi.encode(bytes32 keccak256("XMETRO_SWAP_V2"), uint8 dexType, uint256 maxIn, bytes routeData)`, the same envelope `XMetroDeFiAdapter` accepts.
+`swapData = abi.encode(bytes32 keccak256("XMETRO_SWAP_V2"), uint8 dexType, uint256 maxIn, bytes routeData)`, the same envelope `XMetroDeFiAdapter` accepts. The executor ignores `maxIn`; the field stays so the Adapter's encoder produces valid swap data.
 
 | `dexType` | `routeData` | Checks |
 | --- | --- | --- |
 | `0` | `abi.encode(address[] path)` | at least two hops, starts with `tokenIn`, ends with `tokenOut` |
 | `2` | 1inch v6 `swap` calldata (selector `0x07ed2379`) | `srcToken`, `dstToken`, `dstReceiver == address(executor)`, `amount == amountIn`, `minReturnAmount >= minAmountOut`, `flags & 7 == 0`, 1inch executor and `srcReceiver` have code, executor data is not empty |
 
-Every call also requires a nonzero `amountIn`, `amountIn <= maxIn`, a nonzero `minAmountOut` and a `deadline` later than the block timestamp. The executor approves the router for exactly `amountIn` and clears the allowance afterwards. It reverts unless its `tokenIn` balance dropped by exactly `amountIn`, the `tokenOut` balance gain equals the router-reported amount, and that gain is at least `minAmountOut`. `swap` is `nonReentrant` and emits `Swapped(caller, tokenIn, tokenOut, amountIn, amountOut)`.
+Every call also requires a nonzero `amountIn`, a nonzero `minAmountOut` and a `deadline` later than the block timestamp. The executor approves the router for exactly `amountIn` and clears the allowance afterwards. It reverts unless its `tokenIn` balance dropped by exactly `amountIn`, the `tokenOut` balance gain equals the router-reported amount, and that gain is at least `minAmountOut`. `swap` is `nonReentrant`, returns nothing and emits no event; the consumer measures its own `tokenOut` gain.
 
 Errors: `UnauthorizedCaller`, `InvalidCaller`, `InvalidSwapRequest`, `RouterNotSet` (the selected router is the zero address), `RouterNotContract`, `SwapAccountingMismatch`, `SlippageExceeded`.
 

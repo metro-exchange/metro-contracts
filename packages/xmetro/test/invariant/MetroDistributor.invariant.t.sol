@@ -4,7 +4,6 @@ pragma solidity 0.8.38;
 import "forge-std/Test.sol";
 import "forge-std/StdInvariant.sol";
 
-import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {MetroToken} from "../../src/metro.sol";
 import {xMETRO} from "../../src/xMETRO.sol";
 import {MetroDistributorBase} from "../../src/MetroDistributorBase.sol";
@@ -55,11 +54,8 @@ contract MetroDistributorInvariantTest is StdInvariant, MetroDistributorFixture 
         v2.setForwarder(address(forwarderV2));
         uniswapRouter = new MockUniswapV2Router();
         oneInchRouter = new MockOneInchRouter();
-        swapper = new SwapExecutor(address(this), address(uniswapRouter), address(oneInchRouter));
-        swapper.setCaller(address(v1), true);
-        swapper.setCaller(address(v2), true);
-        v1.setSwapExecutor(address(swapper));
-        v2.setSwapExecutor(address(swapper));
+        swapper = _deploySwapExecutor(v1, address(uniswapRouter), address(oneInchRouter));
+        _attachSwapExecutor(swapper, v2);
 
         handler = new MetroDistributorHandler(
             v1, v2, usdc, metro, vault, forwarderV1, forwarderV2, uniswapRouter, oneInchRouter
@@ -209,7 +205,7 @@ contract MetroDistributorHandler is Test {
         if (pending == 0) return;
         uint256 amount = bound(uint256(amountSeed), 1, pending);
         metro.mint(address(uniswapRouter), amount * uniswapRouter.outPerIn());
-        metroBoughtV1 += v1.buyback(amount, 1, block.timestamp + 1, SwapData.v2(address(usdc), address(metro), amount));
+        metroBoughtV1 += v1.buyback(amount, 1, block.timestamp + 1, SwapData.v2(address(usdc), address(metro)));
     }
 
     function buybackV2(uint96 amountSeed) external {
@@ -217,16 +213,11 @@ contract MetroDistributorHandler is Test {
         if (pending == 0) return;
         uint256 amount = bound(uint256(amountSeed), 1, pending);
         metro.mint(address(oneInchRouter), amount);
-        MockOneInchRouter.SwapDescription memory desc = MockOneInchRouter.SwapDescription({
-            srcToken: IERC20(address(usdc)),
-            dstToken: IERC20(address(metro)),
-            srcReceiver: payable(executor),
-            dstReceiver: payable(address(v2.swapExecutor())),
-            amount: amount,
-            minReturnAmount: 1,
-            flags: 0
-        });
-        bytes memory route = abi.encodeCall(MockOneInchRouter.swap, (executor, desc, hex"01"));
-        metroBoughtV2 += v2.buyback(amount, 1, block.timestamp + 1, SwapData.oneInch(route, amount));
+        bytes memory data = SwapData.oneInch(
+            executor,
+            SwapData.description(address(usdc), address(metro), executor, address(v2.swapExecutor()), amount, 1),
+            hex"01"
+        );
+        metroBoughtV2 += v2.buyback(amount, 1, block.timestamp + 1, data);
     }
 }

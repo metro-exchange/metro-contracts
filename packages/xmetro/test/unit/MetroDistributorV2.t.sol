@@ -59,7 +59,7 @@ contract MetroDistributorV2Test is MetroDistributorFixture {
         assertEq(distributor.buybackBps(), 0);
     }
 
-    function test_ProductionDistributeWorksWithBuybackDisabled() public {
+    function test_DistributeWorksWithBuybackDisabled() public {
         distributor.setBucketBps(7_500, 2_500, 0);
         usdc.mint(address(distributor), 100e6);
         vm.expectEmit(true, false, false, true, address(distributor));
@@ -88,9 +88,7 @@ contract MetroDistributorV2Test is MetroDistributorFixture {
 
     function test_BuybackDisabledKeepsExistingPendingBuyable() public {
         MockUniswapV2Router router = new MockUniswapV2Router();
-        SwapExecutor swapper = new SwapExecutor(address(this), address(router), address(0));
-        swapper.setCaller(address(distributor), true);
-        distributor.setSwapExecutor(address(swapper));
+        _deploySwapExecutor(distributor, address(router), address(0));
         metro.mint(address(router), 1_000 ether);
         usdc.mint(address(distributor), 100e6);
         vm.prank(operator);
@@ -103,7 +101,7 @@ contract MetroDistributorV2Test is MetroDistributorFixture {
         assertEq(distributor.pendingBuyback(), 20e6);
 
         vm.prank(operator);
-        distributor.buyback(20e6, 1, block.timestamp + 1, SwapData.v2(address(usdc), address(metro), 20e6));
+        distributor.buyback(20e6, 1, block.timestamp + 1, SwapData.v2(address(usdc), address(metro)));
         assertEq(metro.balanceOf(DEAD), 20 ether);
         assertEq(distributor.pendingBuyback(), 0);
     }

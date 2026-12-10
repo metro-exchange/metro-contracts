@@ -18,11 +18,9 @@ import {SwapData} from "@metro/swap/test/SwapData.sol";
 contract ShortChangingExecutor is ISwapExecutor {
     function swap(IERC20 tokenIn, IERC20 tokenOut, uint256 amountIn, uint256 minAmountOut, uint256, bytes calldata)
         external
-        returns (uint256)
     {
         tokenIn.transferFrom(msg.sender, address(this), amountIn);
         tokenOut.transfer(msg.sender, minAmountOut - 1);
-        return minAmountOut;
     }
 }
 
@@ -56,9 +54,7 @@ abstract contract MetroDistributorBuybackTest is MetroDistributorFixture {
         routerV2 = new MockUniswapV2Router();
         oneInch = new MockOneInchRouter();
         executor = address(new MockOneInchExecutor());
-        swapper = new SwapExecutor(address(this), address(routerV2), address(oneInch));
-        swapper.setCaller(address(distributor), true);
-        distributor.setSwapExecutor(address(swapper));
+        swapper = _deploySwapExecutor(distributor, address(routerV2), address(oneInch));
         metro.mint(address(routerV2), 1_000_000 ether);
         metro.mint(address(oneInch), 1_000_000 ether);
     }
@@ -70,24 +66,16 @@ abstract contract MetroDistributorBuybackTest is MetroDistributorFixture {
         pending = distributor.pendingBuyback();
     }
 
-    function _v2Data(uint256 maxIn) internal view returns (bytes memory) {
-        return SwapData.v2(address(usdc), address(metro), maxIn);
+    function _v2Data() internal view returns (bytes memory) {
+        return SwapData.v2(address(usdc), address(metro));
     }
 
-    function _desc(uint256 amount, uint256 minReturn) internal view returns (MockOneInchRouter.SwapDescription memory) {
-        return MockOneInchRouter.SwapDescription({
-            srcToken: IERC20(address(usdc)),
-            dstToken: IERC20(address(metro)),
-            srcReceiver: payable(executor),
-            dstReceiver: payable(address(swapper)),
-            amount: amount,
-            minReturnAmount: minReturn,
-            flags: 0
-        });
-    }
-
-    function _oneInchData(MockOneInchRouter.SwapDescription memory desc) internal view returns (bytes memory) {
-        return SwapData.oneInch(abi.encodeCall(MockOneInchRouter.swap, (executor, desc, hex"01")), desc.amount);
+    function _oneInchData(uint256 amount, uint256 minReturn) internal view returns (bytes memory) {
+        return SwapData.oneInch(
+            executor,
+            SwapData.description(address(usdc), address(metro), executor, address(swapper), amount, minReturn),
+            hex"01"
+        );
     }
 
     function _buyback(uint256 amountIn, uint256 minOut, bytes memory data) internal returns (uint256) {
@@ -121,7 +109,7 @@ abstract contract MetroDistributorBuybackTest is MetroDistributorFixture {
 
         vm.expectEmit(true, false, false, true, address(distributor));
         emit MetroDistributorBase.BuybackExecuted(_recipient(), pending, expectedOut);
-        assertEq(_buyback(pending, expectedOut, _v2Data(pending)), expectedOut);
+        assertEq(_buyback(pending, expectedOut, _v2Data()), expectedOut);
 
         assertEq(metro.balanceOf(_recipient()), expectedOut);
         assertEq(metro.balanceOf(address(distributor)), 0);
@@ -136,7 +124,7 @@ abstract contract MetroDistributorBuybackTest is MetroDistributorFixture {
 
         vm.expectEmit(true, false, false, true, address(distributor));
         emit MetroDistributorBase.BuybackExecuted(_recipient(), pending, pending);
-        _buyback(pending, pending, _oneInchData(_desc(pending, pending)));
+        _buyback(pending, pending, _oneInchData(pending, pending));
 
         assertEq(metro.balanceOf(_recipient()), pending);
         assertEq(distributor.pendingBuyback(), 0);
@@ -145,13 +133,13 @@ abstract contract MetroDistributorBuybackTest is MetroDistributorFixture {
     }
 
     function test_State_AmountChecks() public {
-        bytes memory data = _v2Data(type(uint256).max);
+        bytes memory data = _v2Data();
         _expectBuybackRevert(_err(MetroDistributorBase.BuybackExceedsPending.selector), 1, 1, data);
 
         uint256 pending = _distribute(GROSS);
         _expectBuybackRevert(_err(MetroDistributorBase.ZeroAmount.selector), 0, 1, data);
         _expectBuybackRevert(_err(MetroDistributorBase.BuybackExceedsPending.selector), pending + 1, 1, data);
-        _expectBuybackRevert(_err(SwapExecutor.InvalidSwapRequest.selector), pending, 0, data);
+        _expectBuybackRevert(_err(MetroDistributorBase.ZeroAmount.selector), pending, 0, data);
 
         vm.prank(operator);
         vm.expectRevert(SwapExecutor.InvalidSwapRequest.selector);
@@ -160,7 +148,7 @@ abstract contract MetroDistributorBuybackTest is MetroDistributorFixture {
 
     function test_State_SlippageAndAccountingFailuresKeepPending() public {
         uint256 pending = _distribute(GROSS);
-        bytes memory data = _v2Data(pending);
+        bytes memory data = _v2Data();
 
         routerV2.setOutPerIn(1e11);
         _expectBuybackRevert(_err(SwapExecutor.SlippageExceeded.selector), pending, pending * 1e12, data);
@@ -175,32 +163,26 @@ abstract contract MetroDistributorBuybackTest is MetroDistributorFixture {
         routerV2.setUnderspend(false);
 
         oneInch.setMisreport(true);
-        _expectBuybackRevert(
-            _err(SwapExecutor.SwapAccountingMismatch.selector), pending, 1, _oneInchData(_desc(pending, 1))
-        );
+        _expectBuybackRevert(_err(SwapExecutor.SwapAccountingMismatch.selector), pending, 1, _oneInchData(pending, 1));
     }
 
     function test_State_UnusableRouteRevertsWhileDistributeKeepsAccruing() public {
         uint256 pending = _distribute(GROSS);
-        bytes memory invalid = _err(SwapExecutor.InvalidSwapRequest.selector);
-
-        _expectBuybackRevert(invalid, pending, 1, _v2Data(pending - 1));
-
         uint256 routerMetro = metro.balanceOf(address(routerV2));
         vm.prank(address(routerV2));
         metro.transfer(outsider, routerMetro);
-        _expectBuybackRevert(bytes(""), pending, 1, _v2Data(pending));
+        _expectBuybackRevert(bytes(""), pending, 1, _v2Data());
 
         swapper.setRouters(address(0), address(0));
         bytes memory unset = _err(SwapExecutor.RouterNotSet.selector);
-        _expectBuybackRevert(unset, pending, 1, _v2Data(pending));
-        _expectBuybackRevert(unset, pending, 1, _oneInchData(_desc(pending, 1)));
+        _expectBuybackRevert(unset, pending, 1, _v2Data());
+        _expectBuybackRevert(unset, pending, 1, _oneInchData(pending, 1));
 
         swapper.setCaller(address(distributor), false);
-        _expectBuybackRevert(_err(SwapExecutor.UnauthorizedCaller.selector), pending, 1, _v2Data(pending));
+        _expectBuybackRevert(_err(SwapExecutor.UnauthorizedCaller.selector), pending, 1, _v2Data());
 
         distributor.setSwapExecutor(address(0));
-        _expectBuybackRevert(_err(MetroDistributorBase.SwapExecutorNotSet.selector), pending, 1, _v2Data(pending));
+        _expectBuybackRevert(_err(MetroDistributorBase.SwapExecutorNotSet.selector), pending, 1, _v2Data());
 
         assertEq(_distribute(GROSS), pending + _expectedPending(GROSS));
     }
@@ -208,9 +190,9 @@ abstract contract MetroDistributorBuybackTest is MetroDistributorFixture {
     function test_State_PartialBuybacksDrainPendingInChunks() public {
         uint256 pending = _distribute(GROSS);
         uint256 chunk = pending / 4;
-        _buyback(chunk, 1, _v2Data(chunk));
+        _buyback(chunk, 1, _v2Data());
         assertEq(distributor.pendingBuyback(), pending - chunk);
-        _buyback(pending - chunk, 1, _oneInchData(_desc(pending - chunk, 1)));
+        _buyback(pending - chunk, 1, _oneInchData(pending - chunk, 1));
         assertEq(distributor.pendingBuyback(), 0);
         assertEq(usdc.balanceOf(address(distributor)), 0);
     }
@@ -241,7 +223,7 @@ abstract contract MetroDistributorBuybackTest is MetroDistributorFixture {
         uint256 pending = _distribute(GROSS);
         address next = makeAddr("nextRecipient");
         _setRecipient(next);
-        _buyback(pending, 1, _v2Data(pending));
+        _buyback(pending, 1, _v2Data());
         assertEq(metro.balanceOf(next), pending * 1e12);
     }
 
@@ -263,7 +245,7 @@ abstract contract MetroDistributorBuybackTest is MetroDistributorFixture {
         uint256 pending = _distribute(GROSS);
         vm.prank(outsider);
         vm.expectRevert(MetroDistributorBase.UnauthorizedOperator.selector);
-        distributor.buyback(pending, 1, block.timestamp + 1, _v2Data(pending));
+        distributor.buyback(pending, 1, block.timestamp + 1, _v2Data());
     }
 
     function test_ExecutorDeliveringLessThanMinOutReverts() public {
@@ -271,15 +253,13 @@ abstract contract MetroDistributorBuybackTest is MetroDistributorFixture {
         ShortChangingExecutor shortChanger = new ShortChangingExecutor();
         metro.mint(address(shortChanger), 1 ether);
         distributor.setSwapExecutor(address(shortChanger));
-        _expectBuybackRevert(_err(MetroDistributorBase.SlippageExceeded.selector), pending, 1 ether, _v2Data(pending));
+        _expectBuybackRevert(_err(MetroDistributorBase.SlippageExceeded.selector), pending, 1 ether, _v2Data());
     }
 
     function test_ReplacedExecutorServesTheNextBuyback() public {
         uint256 pending = _distribute(GROSS);
-        SwapExecutor next = new SwapExecutor(address(this), address(routerV2), address(0));
-        next.setCaller(address(distributor), true);
-        distributor.setSwapExecutor(address(next));
-        _buyback(pending, 1, _v2Data(pending));
+        _deploySwapExecutor(distributor, address(routerV2), address(0));
+        _buyback(pending, 1, _v2Data());
         assertEq(metro.balanceOf(_recipient()), pending * 1e12);
     }
 

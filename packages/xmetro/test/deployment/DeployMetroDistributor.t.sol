@@ -138,7 +138,7 @@ contract DeployMetroDistributorTest is MetroDistributorFixture {
 
         metro.mint(address(router), pending * router.outPerIn());
         vm.prank(operatorA);
-        distributor.buyback(pending, 1, block.timestamp + 1, SwapData.v2(address(usdc), address(metro), pending));
+        distributor.buyback(pending, 1, block.timestamp + 1, SwapData.v2(address(usdc), address(metro)));
         assertEq(distributor.pendingBuyback(), 0);
     }
 

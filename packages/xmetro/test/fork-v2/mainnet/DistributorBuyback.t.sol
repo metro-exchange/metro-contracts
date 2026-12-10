@@ -58,7 +58,7 @@ contract DistributorBuybackMainnetTest is MainnetForkBase {
     }
 
     function _swapData() private view returns (bytes memory) {
-        return SwapData.oneInch(_wbtcRoute(), AMOUNT_IN);
+        return SwapData.oneInch(_wbtcRoute());
     }
 
     function withoutSelector(bytes calldata call) external pure returns (bytes memory) {

@@ -3,9 +3,11 @@ pragma solidity 0.8.38;
 
 import "forge-std/Test.sol";
 
+import {MetroDistributorBase} from "../../src/MetroDistributorBase.sol";
 import {xMETRO} from "../../src/xMETRO.sol";
 import {MetroToken} from "../../src/metro.sol";
 import {ERC20Mintable} from "./ERC20Mintable.sol";
+import {SwapExecutor} from "@metro/swap/src/SwapExecutor.sol";
 
 abstract contract MetroDistributorFixture is Test {
     ERC20Mintable internal usdc;
@@ -25,5 +27,18 @@ abstract contract MetroDistributorFixture is Test {
         metro.approve(address(core), stakeAmount);
         core.stake(stakeAmount);
         vm.stopPrank();
+    }
+
+    function _deploySwapExecutor(MetroDistributorBase distributor, address routerV2, address oneInchRouter)
+        internal
+        returns (SwapExecutor swapper)
+    {
+        swapper = new SwapExecutor(address(this), routerV2, oneInchRouter);
+        _attachSwapExecutor(swapper, distributor);
+    }
+
+    function _attachSwapExecutor(SwapExecutor swapper, MetroDistributorBase distributor) internal {
+        swapper.setCaller(address(distributor), true);
+        distributor.setSwapExecutor(address(swapper));
     }
 }

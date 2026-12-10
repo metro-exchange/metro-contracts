@@ -219,7 +219,7 @@ contract MetroDistributorV1Test is MetroDistributorFixture {
         assertEq(usdc.allowance(address(distributor), address(xmetro)), 0);
     }
 
-    function test_PolEarmarksAreSharesOfPostCommissionRemainder() public {
+    function test_PolLiquidityAndBuybackAreSharesOfPostCommissionRemainder() public {
         usdc.mint(address(distributor), 10);
 
         vm.expectEmit(true, false, false, true, address(distributor));
@@ -227,6 +227,19 @@ contract MetroDistributorV1Test is MetroDistributorFixture {
         vm.expectEmit(false, false, false, true, address(distributor));
         emit MetroDistributorV1.PolBuybackAllocated(1);
         _distribute(0);
+    }
+
+    function test_ZeroBuybackShareEmitsNoAllocationEvent() public {
+        usdc.mint(address(distributor), 4);
+        vm.recordLogs();
+        _distribute(0);
+
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i; i < logs.length; ++i) {
+            assertNotEq(logs[i].topics[0], MetroDistributorV1.PolBuybackAllocated.selector);
+        }
+        assertEq(usdc.balanceOf(polVault), 1);
+        assertEq(distributor.pendingBuyback(), 0);
     }
 
     function test_State_ForwarderUnsetRoutesExistingBalance() public {
