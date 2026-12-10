@@ -105,10 +105,18 @@ TX_LOG="$WORK/transactions.log"
 FORGE_LOG="$WORK/forge.log"
 fail_log() { tail -n 60 "$FORGE_LOG" >&2; die "$1 failed; full forge output above"; }
 : >"$TX_LOG"
+# The public Base RPC sometimes answers a receipt request with null for a transaction it has just accepted, so a
+# transaction is sent without waiting and its receipt is polled.
 send() {
-  local out hash
-  out="$(cast send --rpc-url "$RPC_URL" "${TX_SIGNER[@]}" --nonce "$(next_nonce)" --json "$@" 2>&1)" || die "transaction failed: $*: $out"
-  hash="$(jq -er 'select(.status == "0x1") | .transactionHash' <<<"$out")" || die "transaction reverted: $*: $out"
+  local hash receipt=""
+  hash="$(cast send --async --rpc-url "$RPC_URL" "${TX_SIGNER[@]}" --nonce "$(next_nonce)" "$@" 2>&1)" || die "transaction failed: $*: $hash"
+  for _ in $(seq 1 120); do
+    receipt="$(cast receipt "$hash" --json --rpc-url "$RPC_URL" 2>/dev/null)" && [[ -n "$receipt" ]] && break
+    receipt=""
+    sleep 1
+  done
+  [[ -n "$receipt" ]] || die "no receipt for $hash: $*"
+  jq -e '.status == "0x1"' <<<"$receipt" >/dev/null || die "transaction reverted: $*: $hash"
   await_nonce 1
   echo "$hash $*" >>"$TX_LOG"
   echo "$hash"
