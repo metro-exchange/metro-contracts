@@ -12,7 +12,9 @@ import {ReplaceDeFiAdapter} from "../../script/ReplaceDeFiAdapter.s.sol";
 import {VerifyDeployment} from "../../script/VerifyDeployment.s.sol";
 import {IXMetroDeFiAdapterAdmin} from "../../script/DeFiAdapterScriptBase.sol";
 import {ThorMigrationEscrow} from "../../src/ThorMigrationEscrow.sol";
-import {RewardDistributor} from "../../src/RewardDistributor.sol";
+import {MetroDistributorV1} from "../../src/MetroDistributorV1.sol";
+import {SwapExecutor} from "@metro/swap/src/SwapExecutor.sol";
+import {MockRateLimitedForwarder} from "../mocks/MockRateLimitedForwarder.sol";
 import {MetroToken} from "../../src/metro.sol";
 import {xMETRO as XMetroCore} from "../../src/xMETRO.sol";
 import {IXMetroDeFiAdapter} from "../../src/interfaces/IXMetroDeFiAdapter.sol";
@@ -90,6 +92,7 @@ contract DeployScriptTest is Test {
         _restore(initialState);
         _duplicateSwapOutputFailsBeforeAnyDeployment();
         _restore(initialState);
+        _mainnetOnlyExcludesTheThorTreasury();
         _mismatchedDeployerFailsBeforeAnyDeployment();
         _restore(initialState);
         _noSwapRoutersDeploysWithSwapDisabled();
@@ -117,6 +120,8 @@ contract DeployScriptTest is Test {
         assertEq(record.readAddress(".escrowPendingOwner"), address(0));
         assertEq(record.readAddress(".distributorOwner"), deployer);
         assertEq(record.readAddress(".distributorPendingOwner"), address(0));
+        assertEq(record.readAddress(".swapExecutorOwner"), deployer);
+        assertEq(record.readAddress(".swapExecutorPendingOwner"), address(0));
         vm.setEnv("DEPLOYMENT_JSON", _deploymentPath());
         new VerifyDeployment().run();
     }
@@ -126,7 +131,7 @@ contract DeployScriptTest is Test {
         MetroToken metro = MetroToken(record.readAddress(".metro"));
         XMetroCore core = XMetroCore(record.readAddress(".xMETRO"));
         ThorMigrationEscrow escrow = ThorMigrationEscrow(record.readAddress(".escrow"));
-        RewardDistributor distributor = RewardDistributor(record.readAddress(".rewardDistributor"));
+        MetroDistributorV1 distributor = MetroDistributorV1(record.readAddress(".rewardDistributor"));
         address deployer = vm.addr(DEPLOYER_KEY);
         assertEq(record.readAddress(".owner"), finalOwner);
         assertEq(record.readAddress(".metroOwner"), deployer);
@@ -145,7 +150,9 @@ contract DeployScriptTest is Test {
         address initialRecipient = record.readAddress(".forfeitureRecipient");
         address updatedRecipient = makeAddr("deployment-updated-recipient");
         assertEq(core.forfeitureRecipient(), initialRecipient);
-        assertEq(core.migrationRewardExcludedAddress(), initialRecipient);
+        assertEq(initialRecipient, makeAddr("forfeiture"));
+        assertEq(core.migrationRewardExcludedAddress(), makeAddr("excluded-treasury"));
+        assertEq(record.readAddress(".migrationRewardExcludedAddress"), makeAddr("excluded-treasury"));
         vm.prank(finalOwner);
         vm.expectRevert(abi.encodeWithSignature("OwnableUnauthorizedAccount(address)", finalOwner));
         core.setForfeitureRecipient(updatedRecipient);
@@ -162,6 +169,13 @@ contract DeployScriptTest is Test {
         verifier.run();
         vm.prank(finalOwner);
         distributor.acceptOwnership();
+        vm.expectRevert("VerifyDeploy: SwapExecutor owner");
+        verifier.run();
+        SwapExecutor executor = SwapExecutor(record.readAddress(".swapExecutor"));
+        assertEq(record.readAddress(".swapExecutorOwner"), deployer);
+        assertEq(record.readAddress(".swapExecutorPendingOwner"), finalOwner);
+        vm.prank(finalOwner);
+        executor.acceptOwnership();
         vm.expectRevert();
         verifier.run();
         vm.prank(finalOwner);
@@ -178,9 +192,11 @@ contract DeployScriptTest is Test {
         vm.prank(finalOwner);
         core.setForfeitureRecipient(updatedRecipient);
         assertEq(core.forfeitureRecipient(), updatedRecipient);
-        assertEq(core.migrationRewardExcludedAddress(), initialRecipient);
+        assertEq(core.migrationRewardExcludedAddress(), makeAddr("excluded-treasury"));
         assertEq(vm.readFile(_deploymentPath()).readAddress(".forfeitureRecipient"), initialRecipient);
-        assertEq(vm.readFile(_deploymentPath()).readAddress(".migrationRewardExcludedAddress"), initialRecipient);
+        assertEq(
+            vm.readFile(_deploymentPath()).readAddress(".migrationRewardExcludedAddress"), makeAddr("excluded-treasury")
+        );
         vm.expectRevert("VerifyDeploy: Core bindings");
         verifier.run();
         vm.prank(finalOwner);
@@ -227,6 +243,10 @@ contract DeployScriptTest is Test {
         MockCommissionVault configuredVault = new MockCommissionVault(address(usdc), 100e6, predictedDistributor);
         _set("COMMISSION_VAULT", address(configuredVault));
         _set("MAX_COMMISSION_SPLIT_BPS", 1_000);
+        _set(
+            "REWARD_DISTRIBUTOR_FORWARDER",
+            address(new MockRateLimitedForwarder(address(usdc), makeAddr("old-recipient")))
+        );
         deployScript.run();
         vm.setEnv("DEPLOYMENT_JSON", _deploymentPath());
         _acceptPendingOwnershipAndVerify();
@@ -238,7 +258,7 @@ contract DeployScriptTest is Test {
         address implementation = json.readAddress(".deFiAdapterImplementation");
         address proxy = json.readAddress(".deFiAdapterProxy");
         IXMetroDeFiAdapterAdmin adapter = IXMetroDeFiAdapterAdmin(proxy);
-        RewardDistributor distributor = RewardDistributor(json.readAddress(".rewardDistributor"));
+        MetroDistributorV1 distributor = MetroDistributorV1(json.readAddress(".rewardDistributor"));
 
         assertEq(json.readUint(".chainId"), block.chainid);
         assertEq(json.readUint(".deploymentNonce"), startingNonce);
@@ -267,7 +287,7 @@ contract DeployScriptTest is Test {
         assertEq(vm.load(proxy, BEACON_SLOT), bytes32(0));
 
         assertEq(core.owner(), finalOwner);
-        assertEq(core.migrationRewardExcludedAddress(), vm.envAddress("FORFEITURE_RECIPIENT"));
+        assertEq(core.migrationRewardExcludedAddress(), vm.envAddress("MIGRATION_REWARD_EXCLUDED_ADDRESS"));
         assertEq(json.readAddress(".migrationRewardExcludedAddress"), core.migrationRewardExcludedAddress());
         assertFalse(core.paused());
         assertEq(core.deFiAdapter(), proxy);
@@ -282,6 +302,19 @@ contract DeployScriptTest is Test {
         assertEq(json.readBytes32(".escrowCodehash"), json.readAddress(".escrow").codehash);
         assertEq(distributor.commissionVault(), address(configuredVault));
         assertEq(distributor.maxCommissionSplitBps(), 1_000);
+        SwapExecutor executor = SwapExecutor(json.readAddress(".swapExecutor"));
+        assertEq(address(executor), vm.computeCreateAddress(deployer, startingNonce + 6));
+        assertEq(json.readBytes32(".swapExecutorCodehash"), address(executor).codehash);
+        assertEq(executor.owner(), finalOwner);
+        assertTrue(executor.callers(address(distributor)));
+        assertEq(executor.routerV2(), vm.envAddress("ROUTER_V2"));
+        assertEq(executor.oneInchRouter(), vm.envAddress("ONEINCH_ROUTER"));
+        assertEq(address(distributor.swapExecutor()), address(executor));
+        assertEq(distributor.treasury(), makeAddr("distributor-treasury"));
+        assertEq(distributor.polVault(), makeAddr("pol-vault"));
+        assertEq(address(distributor.forwarder()), vm.envAddress("REWARD_DISTRIBUTOR_FORWARDER"));
+        assertEq(json.readAddress(".distributorForwarder"), address(distributor.forwarder()));
+        assertEq(distributor.STAKERS_BPS(), 5_000);
         assertEq(json.readAddress(".commissionVault"), address(configuredVault));
         assertEq(json.readAddress(".commissionVaultUsdc"), address(usdc));
         assertEq(json.readAddress(".commissionVaultDistributor"), address(distributor));
@@ -331,7 +364,7 @@ contract DeployScriptTest is Test {
 
         _set("XMETRO", address(core));
         assertEq(core.owner(), finalOwner);
-        assertEq(core.migrationRewardExcludedAddress(), vm.envAddress("FORFEITURE_RECIPIENT"));
+        assertEq(core.migrationRewardExcludedAddress(), vm.envAddress("MIGRATION_REWARD_EXCLUDED_ADDRESS"));
         assertEq(json.readAddress(".migrationRewardExcludedAddress"), core.migrationRewardExcludedAddress());
         assertFalse(core.paused());
 
@@ -472,6 +505,16 @@ contract DeployScriptTest is Test {
         assertEq(vm.getNonce(deployer), nonceBefore);
     }
 
+    function _mainnetOnlyExcludesTheThorTreasury() private {
+        uint256 chainId = block.chainid;
+        vm.chainId(1);
+        _set("EXPECTED_CHAIN_ID", uint256(1));
+        vm.expectRevert("Deploy: excluded address is not the THOR treasury");
+        deployScript.run();
+        vm.chainId(chainId);
+        _setRequiredEnvironment();
+    }
+
     function _mismatchedDeployerFailsBeforeAnyDeployment() private {
         _set("DEPLOYER_ADDRESS", makeAddr("wrong-deployer"));
         vm.expectRevert("Deploy: signer/deployer mismatch");
@@ -555,6 +598,7 @@ contract DeployScriptTest is Test {
         vm.setEnv("METRO_NAME", "METRO");
         vm.setEnv("METRO_SYMBOL", "METRO");
         _set("FORFEITURE_RECIPIENT", makeAddr("forfeiture"));
+        _set("MIGRATION_REWARD_EXCLUDED_ADDRESS", makeAddr("excluded-treasury"));
         vm.setEnv("ADAPTER_ARTIFACT", "out-adapter/XMetroDeFiAdapter.sol/XMetroDeFiAdapter.json");
         vm.setEnv(
             "EXPECTED_ADAPTER_INITCODE_HASH",
@@ -584,6 +628,9 @@ contract DeployScriptTest is Test {
         vm.setEnv("MAPLE_DEPOSIT_DATA", vm.toString(bytes32(0)));
 
         _set("REWARD_DISTRIBUTOR_OPERATOR", address(0));
+        _set("REWARD_DISTRIBUTOR_TREASURY", makeAddr("distributor-treasury"));
+        _set("REWARD_DISTRIBUTOR_POL_VAULT", makeAddr("pol-vault"));
+        _set("REWARD_DISTRIBUTOR_FORWARDER", address(0));
         _set("AUTO_COMPOUND_OPERATOR", makeAddr("keeper"));
         _set("COMMISSION_VAULT", address(0));
         _set("MAX_COMMISSION_SPLIT_BPS", 0);

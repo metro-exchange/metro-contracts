@@ -54,7 +54,7 @@ contract DeployMetroDistributor is Script {
         i.deployer = i.deployerPk != 0 ? vm.addr(i.deployerPk) : vm.envAddress("DEPLOYER_ADDRESS");
         i.owner = vm.envAddress("DISTRIBUTOR_OWNER");
         i.xMetro = vm.envAddress("DISTRIBUTOR_XMETRO");
-        i.commissionVault = vm.envAddress("DISTRIBUTOR_COMMISSION_VAULT");
+        i.commissionVault = vm.envOr("DISTRIBUTOR_COMMISSION_VAULT", address(0));
         i.forwarder = vm.envOr("DISTRIBUTOR_FORWARDER", address(0));
         i.treasury = vm.envAddress("DISTRIBUTOR_TREASURY");
         if (i.version == 1) i.polVault = vm.envAddress("DISTRIBUTOR_POL_VAULT");
@@ -64,12 +64,16 @@ contract DeployMetroDistributor is Script {
 
         require(i.owner != address(0), "DeployMetroDistributor: zero owner");
         require(i.xMetro.code.length != 0, "DeployMetroDistributor: xMETRO has no code");
+        require(i.maxCommissionSplitBps <= 10_000, "DeployMetroDistributor: bps above 10000");
+        if (i.commissionVault == address(0)) {
+            require(i.maxCommissionSplitBps == 0, "DeployMetroDistributor: split without commission vault");
+            return i;
+        }
         require(i.commissionVault.code.length != 0, "DeployMetroDistributor: commission vault has no code");
         require(
             ICommissionVault(i.commissionVault).usdc() == address(IxMETRO(i.xMetro).rewardToken()),
             "DeployMetroDistributor: commission vault token mismatch"
         );
-        require(i.maxCommissionSplitBps <= 10_000, "DeployMetroDistributor: bps above 10000");
     }
 
     function _writeDeployment(Input memory i, MetroDistributorBase distributor) internal {
@@ -99,9 +103,11 @@ contract DeployMetroDistributor is Script {
         console2.log("MetroDistributor", address(distributor));
         console2.log("Owner batch, in order:");
         if (i.owner != i.deployer) console2.log("- distributor.acceptOwnership()");
-        console2.log("- CommissionVault(%s).setDistributor(%s)", i.commissionVault, address(distributor));
-        console2.log("- distributor.setCommissionVault(%s)", i.commissionVault);
-        console2.log("- distributor.setMaxCommissionSplitBps(%s)", i.maxCommissionSplitBps);
+        if (i.commissionVault != address(0)) {
+            console2.log("- CommissionVault(%s).setDistributor(%s)", i.commissionVault, address(distributor));
+            console2.log("- distributor.setCommissionVault(%s)", i.commissionVault);
+            console2.log("- distributor.setMaxCommissionSplitBps(%s)", i.maxCommissionSplitBps);
+        }
         console2.log("- xMETRO(%s).setRewardDistributor(%s)", i.xMetro, address(distributor));
         if (i.forwarder != address(0)) {
             console2.log("- Forwarder(%s).setRecipient(%s)", i.forwarder, address(distributor));
