@@ -90,6 +90,7 @@ contract DeployScriptTest is Test {
         _restore(initialState);
         _duplicateSwapOutputFailsBeforeAnyDeployment();
         _restore(initialState);
+        _mainnetOnlyExcludesTheThorTreasury();
         _mismatchedDeployerFailsBeforeAnyDeployment();
         _restore(initialState);
         _noSwapRoutersDeploysWithSwapDisabled();
@@ -145,7 +146,9 @@ contract DeployScriptTest is Test {
         address initialRecipient = record.readAddress(".forfeitureRecipient");
         address updatedRecipient = makeAddr("deployment-updated-recipient");
         assertEq(core.forfeitureRecipient(), initialRecipient);
-        assertEq(core.migrationRewardExcludedAddress(), initialRecipient);
+        assertEq(initialRecipient, makeAddr("forfeiture"));
+        assertEq(core.migrationRewardExcludedAddress(), makeAddr("excluded-treasury"));
+        assertEq(record.readAddress(".migrationRewardExcludedAddress"), makeAddr("excluded-treasury"));
         vm.prank(finalOwner);
         vm.expectRevert(abi.encodeWithSignature("OwnableUnauthorizedAccount(address)", finalOwner));
         core.setForfeitureRecipient(updatedRecipient);
@@ -178,9 +181,11 @@ contract DeployScriptTest is Test {
         vm.prank(finalOwner);
         core.setForfeitureRecipient(updatedRecipient);
         assertEq(core.forfeitureRecipient(), updatedRecipient);
-        assertEq(core.migrationRewardExcludedAddress(), initialRecipient);
+        assertEq(core.migrationRewardExcludedAddress(), makeAddr("excluded-treasury"));
         assertEq(vm.readFile(_deploymentPath()).readAddress(".forfeitureRecipient"), initialRecipient);
-        assertEq(vm.readFile(_deploymentPath()).readAddress(".migrationRewardExcludedAddress"), initialRecipient);
+        assertEq(
+            vm.readFile(_deploymentPath()).readAddress(".migrationRewardExcludedAddress"), makeAddr("excluded-treasury")
+        );
         vm.expectRevert("VerifyDeploy: Core bindings");
         verifier.run();
         vm.prank(finalOwner);
@@ -267,7 +272,7 @@ contract DeployScriptTest is Test {
         assertEq(vm.load(proxy, BEACON_SLOT), bytes32(0));
 
         assertEq(core.owner(), finalOwner);
-        assertEq(core.migrationRewardExcludedAddress(), vm.envAddress("FORFEITURE_RECIPIENT"));
+        assertEq(core.migrationRewardExcludedAddress(), vm.envAddress("MIGRATION_REWARD_EXCLUDED_ADDRESS"));
         assertEq(json.readAddress(".migrationRewardExcludedAddress"), core.migrationRewardExcludedAddress());
         assertFalse(core.paused());
         assertEq(core.deFiAdapter(), proxy);
@@ -331,7 +336,7 @@ contract DeployScriptTest is Test {
 
         _set("XMETRO", address(core));
         assertEq(core.owner(), finalOwner);
-        assertEq(core.migrationRewardExcludedAddress(), vm.envAddress("FORFEITURE_RECIPIENT"));
+        assertEq(core.migrationRewardExcludedAddress(), vm.envAddress("MIGRATION_REWARD_EXCLUDED_ADDRESS"));
         assertEq(json.readAddress(".migrationRewardExcludedAddress"), core.migrationRewardExcludedAddress());
         assertFalse(core.paused());
 
@@ -472,6 +477,16 @@ contract DeployScriptTest is Test {
         assertEq(vm.getNonce(deployer), nonceBefore);
     }
 
+    function _mainnetOnlyExcludesTheThorTreasury() private {
+        uint256 chainId = block.chainid;
+        vm.chainId(1);
+        _set("EXPECTED_CHAIN_ID", uint256(1));
+        vm.expectRevert("Deploy: excluded address is not the THOR treasury");
+        deployScript.run();
+        vm.chainId(chainId);
+        _setRequiredEnvironment();
+    }
+
     function _mismatchedDeployerFailsBeforeAnyDeployment() private {
         _set("DEPLOYER_ADDRESS", makeAddr("wrong-deployer"));
         vm.expectRevert("Deploy: signer/deployer mismatch");
@@ -555,6 +570,7 @@ contract DeployScriptTest is Test {
         vm.setEnv("METRO_NAME", "METRO");
         vm.setEnv("METRO_SYMBOL", "METRO");
         _set("FORFEITURE_RECIPIENT", makeAddr("forfeiture"));
+        _set("MIGRATION_REWARD_EXCLUDED_ADDRESS", makeAddr("excluded-treasury"));
         vm.setEnv("ADAPTER_ARTIFACT", "out-adapter/XMetroDeFiAdapter.sol/XMetroDeFiAdapter.json");
         vm.setEnv(
             "EXPECTED_ADAPTER_INITCODE_HASH",

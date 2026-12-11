@@ -24,6 +24,9 @@ import {DeFiAdapterScriptBase, IXMetroDeFiAdapterAdmin} from "./DeFiAdapterScrip
 contract Deploy is DeFiAdapterScriptBase {
     using stdJson for string;
 
+    /// @dev THOR treasury Safe; the only address mainnet may exclude from migration rewards.
+    address internal constant MAINNET_THOR_TREASURY = 0x7D8911eB1C72F0Ba29302bE30301B75Cec81F622;
+
     struct Addresses {
         uint256 chainId;
         address deployer;
@@ -121,6 +124,7 @@ contract Deploy is DeFiAdapterScriptBase {
         string metroName;
         string metroSymbol;
         address forfeitureRecipient;
+        address migrationRewardExcludedAddress;
         address routerV2;
         address routerV3;
         address oneInchRouter;
@@ -186,7 +190,7 @@ contract Deploy is DeFiAdapterScriptBase {
 
         MetroToken metro = new MetroToken(input.metroName, input.metroSymbol, input.deployer);
         xMETRO core = new xMETRO(
-            input.deployer, address(metro), input.usdc, input.forfeitureRecipient, input.yThorRewardWeightBps
+            input.deployer, address(metro), input.usdc, input.migrationRewardExcludedAddress, input.yThorRewardWeightBps
         );
         address implementation = _deployCreationCode(implementationInitCode);
         bytes memory initData =
@@ -206,6 +210,9 @@ contract Deploy is DeFiAdapterScriptBase {
         _requireProxySlots(proxy, implementation);
 
         metro.setMinter(address(core), true);
+        if (input.forfeitureRecipient != input.migrationRewardExcludedAddress) {
+            core.setForfeitureRecipient(input.forfeitureRecipient);
+        }
         core.setDeFiAdapter(proxy);
         IXMetroDeFiAdapterAdmin adapter = IXMetroDeFiAdapterAdmin(proxy);
         Addresses memory output;
@@ -255,6 +262,14 @@ contract Deploy is DeFiAdapterScriptBase {
         i.forfeitureRecipient = vm.envAddress("FORFEITURE_RECIPIENT");
         require(i.owner != address(0) && i.deployer != address(0), "Deploy: zero owner");
         require(i.forfeitureRecipient != address(0), "Deploy: zero forfeiture recipient");
+        // The xMETRO constructor takes one address for both roles and the excluded address is immutable,
+        // so it is a separate required input: a forfeiture recipient must never silently become it.
+        i.migrationRewardExcludedAddress = vm.envAddress("MIGRATION_REWARD_EXCLUDED_ADDRESS");
+        require(i.migrationRewardExcludedAddress != address(0), "Deploy: zero excluded address");
+        require(
+            block.chainid != 1 || i.migrationRewardExcludedAddress == MAINNET_THOR_TREASURY,
+            "Deploy: excluded address is not the THOR treasury"
+        );
         _requireToken(i.usdc, 6, "USDC");
 
         i.routerV2 = vm.envOr("ROUTER_V2", address(0));
@@ -514,7 +529,7 @@ contract Deploy is DeFiAdapterScriptBase {
         require(
             address(core.METRO()) == address(metro) && address(core.rewardToken()) == i.usdc
                 && core.forfeitureRecipient() == i.forfeitureRecipient
-                && core.migrationRewardExcludedAddress() == i.forfeitureRecipient
+                && core.migrationRewardExcludedAddress() == i.migrationRewardExcludedAddress
                 && core.deFiAdapter() == address(adapter) && core.deFiAdapterEpoch() == 1
                 && core.rewardDistributor() == address(distributor) && core.migrationEscrow() == address(escrow),
             "Deploy: xMETRO binding"
