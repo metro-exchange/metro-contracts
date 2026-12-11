@@ -3,7 +3,8 @@ pragma solidity 0.8.38;
 
 /**
  * @title Deploy
- * @notice Deploys the immutable xMETRO Core and the fixed-address UUPS DeFi Adapter Proxy.
+ * @notice Deploys the immutable xMETRO Core, the fixed-address UUPS DeFi Adapter Proxy, the migration escrow,
+ *         MetroDistributorV1 (bound as xMETRO's reward distributor) and the SwapExecutor it buys METRO back through.
  * @dev Build the Adapter artifact with FOUNDRY_PROFILE=adapter before running this script with
  *      FOUNDRY_PROFILE=deploy. xMETRO deploys unpaused; business-contract ownership requires acceptance by the target owner.
  */
@@ -16,7 +17,9 @@ import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.s
 
 import {MetroToken} from "../src/metro.sol";
 import {xMETRO} from "../src/xMETRO.sol";
-import {RewardDistributor, ICommissionVault} from "../src/RewardDistributor.sol";
+import {ICommissionVault} from "../src/MetroDistributorBase.sol";
+import {MetroDistributorV1} from "../src/MetroDistributorV1.sol";
+import {SwapExecutor} from "@metro/swap/src/SwapExecutor.sol";
 import {ThorMigrationEscrow} from "../src/ThorMigrationEscrow.sol";
 import {IXMetroDeFiAdapter} from "../src/interfaces/IXMetroDeFiAdapter.sol";
 import {DeFiAdapterScriptBase, IXMetroDeFiAdapterAdmin} from "./DeFiAdapterScriptBase.sol";
@@ -50,6 +53,13 @@ contract Deploy is DeFiAdapterScriptBase {
         address rewardDistributor;
         bytes32 rewardDistributorCodehash;
         address distributorOperator;
+        address distributorTreasury;
+        address distributorPolVault;
+        address distributorForwarder;
+        address swapExecutor;
+        bytes32 swapExecutorCodehash;
+        address swapExecutorOwner;
+        address swapExecutorPendingOwner;
         address escrow;
         bytes32 escrowCodehash;
         address autoCompoundOperator;
@@ -146,6 +156,9 @@ contract Deploy is DeFiAdapterScriptBase {
         address expectedMapleSyrupUsdc;
         bytes32 mapleDepositData;
         address distributorOperator;
+        address distributorTreasury;
+        address distributorPolVault;
+        address distributorForwarder;
         address autoCompoundOperator;
         address commissionVault;
         uint16 maxCommissionSplitBps;
@@ -177,10 +190,12 @@ contract Deploy is DeFiAdapterScriptBase {
         address predictedProxy = vm.computeCreateAddress(input.deployer, startingNonce + 3);
         address predictedDistributor = vm.computeCreateAddress(input.deployer, startingNonce + 4);
         address predictedEscrow = vm.computeCreateAddress(input.deployer, startingNonce + 5);
+        address predictedExecutor = vm.computeCreateAddress(input.deployer, startingNonce + 6);
         require(
             predictedMetro.code.length == 0 && predictedCore.code.length == 0
                 && predictedImplementation.code.length == 0 && predictedProxy.code.length == 0
-                && predictedDistributor.code.length == 0 && predictedEscrow.code.length == 0,
+                && predictedDistributor.code.length == 0 && predictedEscrow.code.length == 0
+                && predictedExecutor.code.length == 0,
             "Deploy: predicted address occupied"
         );
         _requireCommissionVault(input, predictedDistributor);
@@ -196,14 +211,17 @@ contract Deploy is DeFiAdapterScriptBase {
         bytes memory initData =
             abi.encodeCall(IXMetroDeFiAdapterAdmin.initialize, (address(core), input.usdc, address(metro)));
         address proxy = address(new ERC1967Proxy(implementation, initData));
-        RewardDistributor distributor = new RewardDistributor(address(core), input.deployer);
+        MetroDistributorV1 distributor =
+            new MetroDistributorV1(address(core), input.distributorTreasury, input.distributorPolVault, input.deployer);
         ThorMigrationEscrow escrow =
             new ThorMigrationEscrow(input.deployer, address(core), input.thor, input.yThor, input.migrationStartTime);
+        SwapExecutor executor = new SwapExecutor(input.deployer, input.routerV2, input.oneInchRouter);
 
         require(
             address(metro) == predictedMetro && address(core) == predictedCore
                 && implementation == predictedImplementation && proxy == predictedProxy
-                && address(distributor) == predictedDistributor && address(escrow) == predictedEscrow,
+                && address(distributor) == predictedDistributor && address(escrow) == predictedEscrow
+                && address(executor) == predictedExecutor,
             "Deploy: CREATE address mismatch"
         );
         _requireImplementation(implementation, 2);
@@ -221,6 +239,9 @@ contract Deploy is DeFiAdapterScriptBase {
         if (input.distributorOperator != address(0)) distributor.setOperator(input.distributorOperator, true);
         if (input.commissionVault != address(0)) distributor.setCommissionVault(input.commissionVault);
         if (input.maxCommissionSplitBps != 0) distributor.setMaxCommissionSplitBps(input.maxCommissionSplitBps);
+        if (input.distributorForwarder != address(0)) distributor.setForwarder(input.distributorForwarder);
+        executor.setCaller(address(distributor), true);
+        distributor.setSwapExecutor(address(executor));
         core.setRewardDistributor(address(distributor));
         if (input.autoCompoundOperator != address(0)) core.setAutoCompoundOperator(input.autoCompoundOperator, true);
         if (bytes(input.contributors).length != 0) {
@@ -238,13 +259,16 @@ contract Deploy is DeFiAdapterScriptBase {
         if (input.owner != input.deployer) {
             metro.transferOwnership(input.owner);
             distributor.transferOwnership(input.owner);
+            executor.transferOwnership(input.owner);
             escrow.transferOwnership(input.owner);
             core.transferOwnership(input.owner);
         }
         vm.stopBroadcast();
 
         _fillOutput(output, input, startingNonce, metro, core, implementation, proxy, distributor, escrow);
+        _fillExecutorOutput(output, executor);
         _verifyDeployment(output, input, metro, core, adapter, distributor, escrow);
+        _verifyDistribution(input, core, distributor, executor);
         _writeAddresses(_addressesPath(), output);
         _logDeployment(output);
     }
@@ -331,6 +355,14 @@ contract Deploy is DeFiAdapterScriptBase {
         i.mapleDepositData = vm.envOr("MAPLE_DEPOSIT_DATA", bytes32(0));
 
         i.distributorOperator = vm.envOr("REWARD_DISTRIBUTOR_OPERATOR", address(0));
+        i.distributorTreasury = vm.envAddress("REWARD_DISTRIBUTOR_TREASURY");
+        i.distributorPolVault = vm.envAddress("REWARD_DISTRIBUTOR_POL_VAULT");
+        i.distributorForwarder = vm.envOr("REWARD_DISTRIBUTOR_FORWARDER", address(0));
+        require(i.distributorTreasury != address(0), "Deploy: zero distributor treasury");
+        require(i.distributorPolVault != address(0), "Deploy: zero POL vault");
+        require(
+            i.distributorForwarder == address(0) || i.distributorForwarder.code.length != 0, "Deploy: forwarder no code"
+        );
         i.autoCompoundOperator = vm.envOr("AUTO_COMPOUND_OPERATOR", address(0));
         i.commissionVault = vm.envOr("COMMISSION_VAULT", address(0));
         uint256 commissionBps = vm.envOr("MAX_COMMISSION_SPLIT_BPS", uint256(0));
@@ -409,7 +441,7 @@ contract Deploy is DeFiAdapterScriptBase {
         xMETRO core,
         address implementation,
         address proxy,
-        RewardDistributor distributor,
+        MetroDistributorV1 distributor,
         ThorMigrationEscrow escrow
     ) internal view {
         AdapterConfiguration memory config = _requireProxyBindings(proxy, address(core), i.usdc, address(metro));
@@ -435,6 +467,9 @@ contract Deploy is DeFiAdapterScriptBase {
         a.rewardDistributor = address(distributor);
         a.rewardDistributorCodehash = address(distributor).codehash;
         a.distributorOperator = i.distributorOperator;
+        a.distributorTreasury = i.distributorTreasury;
+        a.distributorPolVault = i.distributorPolVault;
+        a.distributorForwarder = i.distributorForwarder;
         a.escrow = address(escrow);
         a.escrowCodehash = address(escrow).codehash;
         a.autoCompoundOperator = i.autoCompoundOperator;
@@ -495,13 +530,42 @@ contract Deploy is DeFiAdapterScriptBase {
         a.deadlineYThor = i.deadlineYThor;
     }
 
+    function _fillExecutorOutput(Addresses memory a, SwapExecutor executor) internal view {
+        a.swapExecutor = address(executor);
+        a.swapExecutorCodehash = address(executor).codehash;
+        a.swapExecutorOwner = executor.owner();
+        a.swapExecutorPendingOwner = executor.pendingOwner();
+    }
+
+    /// @dev Readback of everything the distributor needs to pay stakers, the treasury and the POL vault.
+    function _verifyDistribution(Input memory i, xMETRO core, MetroDistributorV1 distributor, SwapExecutor executor)
+        internal
+        view
+    {
+        require(
+            distributor.treasury() == i.distributorTreasury && distributor.polVault() == i.distributorPolVault
+                && address(distributor.forwarder()) == i.distributorForwarder
+                && address(distributor.metro()) == address(core.METRO()),
+            "Deploy: distributor payout readback"
+        );
+        require(
+            address(distributor.swapExecutor()) == address(executor) && executor.callers(address(distributor))
+                && executor.routerV2() == i.routerV2 && executor.oneInchRouter() == i.oneInchRouter,
+            "Deploy: swap executor readback"
+        );
+        require(
+            executor.owner() == i.deployer && executor.pendingOwner() == (i.owner == i.deployer ? address(0) : i.owner),
+            "Deploy: swap executor owner"
+        );
+    }
+
     function _verifyDeployment(
         Addresses memory a,
         Input memory i,
         MetroToken metro,
         xMETRO core,
         IXMetroDeFiAdapterAdmin adapter,
-        RewardDistributor distributor,
+        MetroDistributorV1 distributor,
         ThorMigrationEscrow escrow
     ) internal view {
         require(
@@ -758,6 +822,13 @@ contract Deploy is DeFiAdapterScriptBase {
         json = vm.serializeAddress(obj, "rewardDistributor", a.rewardDistributor);
         json = vm.serializeBytes32(obj, "rewardDistributorCodehash", a.rewardDistributorCodehash);
         json = vm.serializeAddress(obj, "distributorOperator", a.distributorOperator);
+        json = vm.serializeAddress(obj, "distributorTreasury", a.distributorTreasury);
+        json = vm.serializeAddress(obj, "distributorPolVault", a.distributorPolVault);
+        json = vm.serializeAddress(obj, "distributorForwarder", a.distributorForwarder);
+        json = vm.serializeAddress(obj, "swapExecutor", a.swapExecutor);
+        json = vm.serializeBytes32(obj, "swapExecutorCodehash", a.swapExecutorCodehash);
+        json = vm.serializeAddress(obj, "swapExecutorOwner", a.swapExecutorOwner);
+        json = vm.serializeAddress(obj, "swapExecutorPendingOwner", a.swapExecutorPendingOwner);
         json = vm.serializeAddress(obj, "escrow", a.escrow);
         json = vm.serializeBytes32(obj, "escrowCodehash", a.escrowCodehash);
         json = vm.serializeAddress(obj, "autoCompoundOperator", a.autoCompoundOperator);
@@ -846,16 +917,22 @@ contract Deploy is DeFiAdapterScriptBase {
         console2.log("Escrow pending owner:", a.escrowPendingOwner);
         console2.log("Distributor owner:", a.distributorOwner);
         console2.log("Distributor pending owner:", a.distributorPendingOwner);
+        console2.log("SwapExecutor owner:", a.swapExecutorOwner);
+        console2.log("SwapExecutor pending owner:", a.swapExecutorPendingOwner);
         console2.log(
             a.metroOwner == a.owner && a.coreOwner == a.owner && a.escrowOwner == a.owner
-                && a.distributorOwner == a.owner && a.metroPendingOwner == address(0)
+                && a.distributorOwner == a.owner && a.swapExecutorOwner == a.owner && a.metroPendingOwner == address(0)
                 && a.corePendingOwner == address(0) && a.escrowPendingOwner == address(0)
-                && a.distributorPendingOwner == address(0)
+                && a.distributorPendingOwner == address(0) && a.swapExecutorPendingOwner == address(0)
                 ? "Ownership: Accepted"
                 : "Ownership: Pending acceptance"
         );
-        console2.log("RewardDistributor:", a.rewardDistributor);
+        console2.log("MetroDistributorV1:", a.rewardDistributor);
+        console2.log("SwapExecutor:", a.swapExecutor);
         console2.log("ThorMigrationEscrow:", a.escrow);
+        if (a.distributorForwarder != address(0)) {
+            console2.log("Forwarder owner: Forwarder(%s).setRecipient(%s)", a.distributorForwarder, a.rewardDistributor);
+        }
         console2.log("Addresses written to:", _addressesPath());
     }
 }

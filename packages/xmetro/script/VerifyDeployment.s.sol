@@ -6,7 +6,9 @@ import {console2} from "forge-std/console2.sol";
 
 import {MetroToken} from "../src/metro.sol";
 import {xMETRO} from "../src/xMETRO.sol";
-import {RewardDistributor, ICommissionVault} from "../src/RewardDistributor.sol";
+import {ICommissionVault} from "../src/MetroDistributorBase.sol";
+import {MetroDistributorV1} from "../src/MetroDistributorV1.sol";
+import {SwapExecutor} from "@metro/swap/src/SwapExecutor.sol";
 import {ThorMigrationEscrow} from "../src/ThorMigrationEscrow.sol";
 import {IXMetroDeFiAdapter} from "../src/interfaces/IXMetroDeFiAdapter.sol";
 import {DeFiAdapterScriptBase, IXMetroDeFiAdapterAdmin} from "./DeFiAdapterScriptBase.sol";
@@ -33,13 +35,15 @@ contract VerifyDeployment is DeFiAdapterScriptBase {
         address proxy = record.readAddress(".deFiAdapterProxy");
         address distributorAddress = record.readAddress(".rewardDistributor");
         address escrowAddress = record.readAddress(".escrow");
+        address executorAddress = record.readAddress(".swapExecutor");
         require(
             metroAddress == vm.computeCreateAddress(deployer, nonce)
                 && coreAddress == vm.computeCreateAddress(deployer, nonce + 1)
                 && implementation == vm.computeCreateAddress(deployer, nonce + 2)
                 && proxy == vm.computeCreateAddress(deployer, nonce + 3)
                 && distributorAddress == vm.computeCreateAddress(deployer, nonce + 4)
-                && escrowAddress == vm.computeCreateAddress(deployer, nonce + 5),
+                && escrowAddress == vm.computeCreateAddress(deployer, nonce + 5)
+                && executorAddress == vm.computeCreateAddress(deployer, nonce + 6),
             "VerifyDeploy: CREATE addresses"
         );
         _requireCodehash(metroAddress, record.readBytes32(".metroCodehash"));
@@ -48,11 +52,12 @@ contract VerifyDeployment is DeFiAdapterScriptBase {
         _requireCodehash(proxy, record.readBytes32(".deFiAdapterProxyCodehash"));
         _requireCodehash(distributorAddress, record.readBytes32(".rewardDistributorCodehash"));
         _requireCodehash(escrowAddress, record.readBytes32(".escrowCodehash"));
+        _requireCodehash(executorAddress, record.readBytes32(".swapExecutorCodehash"));
 
         MetroToken metro = MetroToken(metroAddress);
         xMETRO core = xMETRO(coreAddress);
         IXMetroDeFiAdapterAdmin adapter = IXMetroDeFiAdapterAdmin(proxy);
-        RewardDistributor distributor = RewardDistributor(distributorAddress);
+        MetroDistributorV1 distributor = MetroDistributorV1(distributorAddress);
         ThorMigrationEscrow escrow = ThorMigrationEscrow(escrowAddress);
         address owner = record.readAddress(".owner");
         address usdc = record.readAddress(".rewardToken");
@@ -111,6 +116,7 @@ contract VerifyDeployment is DeFiAdapterScriptBase {
         address operator = record.readAddress(".distributorOperator");
         if (operator != address(0)) require(distributor.operators(operator), "VerifyDeploy: Distributor operator");
         _verifyCommissionVault(record, distributorAddress, usdc);
+        _verifyDistribution(record, distributor, SwapExecutor(executorAddress), owner);
 
         require(
             escrow.owner() == owner && escrow.pendingOwner() == address(0) && address(escrow.xMETRO()) == coreAddress
@@ -217,6 +223,28 @@ contract VerifyDeployment is DeFiAdapterScriptBase {
         require(
             info.kind == kind && info.outputToken == token && info.enabled == enabled && info.autoEnabled == enabled,
             "VerifyDeploy: strategy state"
+        );
+    }
+
+    function _verifyDistribution(
+        string memory record,
+        MetroDistributorV1 distributor,
+        SwapExecutor executor,
+        address owner
+    ) internal view {
+        require(
+            distributor.treasury() == record.readAddress(".distributorTreasury")
+                && distributor.polVault() == record.readAddress(".distributorPolVault")
+                && address(distributor.forwarder()) == record.readAddress(".distributorForwarder")
+                && address(distributor.metro()) == record.readAddress(".metro"),
+            "VerifyDeploy: Distributor payout"
+        );
+        require(executor.owner() == owner && executor.pendingOwner() == address(0), "VerifyDeploy: SwapExecutor owner");
+        require(
+            address(distributor.swapExecutor()) == address(executor) && executor.callers(address(distributor))
+                && executor.routerV2() == record.readAddress(".routerV2")
+                && executor.oneInchRouter() == record.readAddress(".oneInchRouter"),
+            "VerifyDeploy: SwapExecutor config"
         );
     }
 
