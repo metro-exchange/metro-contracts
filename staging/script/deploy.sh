@@ -6,6 +6,7 @@
 #   staging/script/deploy.sh fixtures [--live]  same for the fixtures (test tokens, mocks, test vaults, faucet, pools)
 #   staging/script/deploy.sh uthor [--live]     same for the uTHOR test vault alone, with a new faucet pointing at it
 #   staging/script/deploy.sh ythor [--live]     same for the yTHOR test vault; follow it with a system deploy
+#   staging/script/deploy.sh distributor [--live]  same for MetroDistributorV1 and its SwapExecutor, on the current system
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -21,8 +22,9 @@ cfg() { jq -er "$1" "$CONFIG"; }
 
 TARGET="${1:-}"
 MODE="fork"
-[[ "$TARGET" == system || "$TARGET" == fixtures || "$TARGET" == uthor || "$TARGET" == ythor ]] || die "usage: $0 <system|fixtures|uthor|ythor> [--live]"
-if [[ $# -eq 2 && "$2" == --live ]]; then MODE="live"; elif [[ $# -ne 1 ]]; then die "usage: $0 <system|fixtures|uthor|ythor> [--live]"; fi
+USAGE="usage: $0 <system|fixtures|uthor|ythor|distributor> [--live]"
+[[ "$TARGET" == system || "$TARGET" == fixtures || "$TARGET" == uthor || "$TARGET" == ythor || "$TARGET" == distributor ]] || die "$USAGE"
+if [[ $# -eq 2 && "$2" == --live ]]; then MODE="live"; elif [[ $# -ne 1 ]]; then die "$USAGE"; fi
 
 for bin in forge cast anvil jq git; do command -v "$bin" >/dev/null || die "$bin is not installed"; done
 [[ -d "$ROOT/packages/xmetro/lib/openzeppelin-contracts" && -d "$ROOT/packages/commission/lib/openzeppelin-contracts" ]] \
@@ -45,12 +47,17 @@ cleanup() {
 trap cleanup EXIT
 
 if [[ "$MODE" == live ]]; then
-  command -v op >/dev/null || die "1Password CLI (op) is required for --live"
   git -C "$ROOT" diff --quiet HEAD -- packages staging || die "commit or stash changes under packages/ and staging/ first"
   RPC_URL="$BASE_RPC_URL"
-  (umask 077 && op read "$STAGING_SIGNER_OP_REF" >"$WORK/seed")
+  if [[ -n "${STAGING_MNEMONIC:-}" ]]; then
+    (umask 077 && printf '%s' "$STAGING_MNEMONIC" >"$WORK/seed")
+  else
+    command -v op >/dev/null || die "--live needs the 1Password CLI (op), or the seed phrase in STAGING_MNEMONIC"
+    (umask 077 && op read "$STAGING_SIGNER_OP_REF" >"$WORK/seed")
+  fi
+  unset STAGING_MNEMONIC
   [[ "$(lower "$(cast wallet address --mnemonic "$WORK/seed" --mnemonic-index 0)")" == "$(lower "$OWNER")" ]] \
-    || die "the 1Password seed does not derive the staging owner $OWNER"
+    || die "the seed phrase does not derive the staging owner $OWNER"
   SCRIPT_SIGNER=(--mnemonics "$WORK/seed" --mnemonic-indexes 0 --sender "$OWNER")
   TX_SIGNER=(--mnemonic "$WORK/seed" --mnemonic-index 0)
   read -r -p "Deploy a new staging $TARGET to Base as $OWNER? Type 'deploy' to continue: " answer
@@ -98,10 +105,18 @@ TX_LOG="$WORK/transactions.log"
 FORGE_LOG="$WORK/forge.log"
 fail_log() { tail -n 60 "$FORGE_LOG" >&2; die "$1 failed; full forge output above"; }
 : >"$TX_LOG"
+# The public Base RPC sometimes answers a receipt request with null for a transaction it has just accepted, so a
+# transaction is sent without waiting and its receipt is polled.
 send() {
-  local out hash
-  out="$(cast send --rpc-url "$RPC_URL" "${TX_SIGNER[@]}" --nonce "$(next_nonce)" --json "$@" 2>&1)" || die "transaction failed: $*: $out"
-  hash="$(jq -er 'select(.status == "0x1") | .transactionHash' <<<"$out")" || die "transaction reverted: $*: $out"
+  local hash receipt=""
+  hash="$(cast send --async --rpc-url "$RPC_URL" "${TX_SIGNER[@]}" --nonce "$(next_nonce)" "$@" 2>&1)" || die "transaction failed: $*: $hash"
+  for _ in $(seq 1 120); do
+    receipt="$(cast receipt "$hash" --json --rpc-url "$RPC_URL" 2>/dev/null)" && [[ -n "$receipt" ]] && break
+    receipt=""
+    sleep 1
+  done
+  [[ -n "$receipt" ]] || die "no receipt for $hash: $*"
+  jq -e '.status == "0x1"' <<<"$receipt" >/dev/null || die "transaction reverted: $*: $hash"
   await_nonce 1
   echo "$hash $*" >>"$TX_LOG"
   echo "$hash"
@@ -129,7 +144,13 @@ save_run() {
   dir="$STAGING/runs/$(date -u +%Y-%m-%dT%H%M%SZ)-$TARGET-$(git -C "$ROOT" rev-parse --short HEAD)"
   mkdir -p "$dir"
   cp "$TX_LOG" "$dir/"
-  for f in "$@"; do cp "$f" "$dir/$(basename "$(dirname "$(dirname "$(dirname "$f")")")")-$(basename "$f")"; done
+  for f in "$@"; do
+    # Forge names every broadcast record run-latest.json, so those are saved under their script's name.
+    case "$f" in
+      */broadcast/*) cp "$f" "$dir/$(basename "$(dirname "$(dirname "$f")")" .s.sol)-$(basename "$f")" ;;
+      *) cp "$f" "$dir/$(basename "$(dirname "$(dirname "$(dirname "$f")")")")-$(basename "$f")" ;;
+    esac
+  done
   log "run record saved to ${dir#"$ROOT/"}"
 }
 
@@ -160,23 +181,25 @@ publish() {
   log "deployments/staging.json updated; the previous $section is under retired.$label"
 }
 
-# Replaces some fixtures, given as {"<path under fixtures>": value}, and moves their old addresses to retired.<name>-<date>.
-publish_fixtures() {
-  local name="$1" parts="$2"
-  shift 2
+# Replaces some entries of a section, given as {"<path under the section>": value}, and moves their old addresses to
+# retired.<name>-<date>: publish_parts <fixtures|system> <name> <parts> <run files>.
+publish_parts() {
+  local section="$1" name="$2" parts="$3"
+  shift 3
   if [[ "$MODE" == fork ]]; then
     save_rehearsal "$name" "$parts"
     return
   fi
   local label
   label="$name-$(date -u +%Y-%m-%d)"
-  jq --arg label "$label" --argjson parts "$parts" '
-    .fixtures as $old
-    | .retired[$label] = ([$parts | keys_unsorted[] | . as $path | {key: $path, value: ($old | getpath($path | split(".")) | .address)}] | from_entries)
-    | reduce ($parts | to_entries[]) as $part (.; .fixtures |= setpath($part.key | split("."); $part.value))' "$CONFIG" >"$WORK/staging.json"
+  jq --arg section "$section" --arg label "$label" --argjson parts "$parts" '
+    .[$section] as $old
+    | .retired[$label] = ([$parts | keys_unsorted[] | . as $path | {key: $path, value: ($old | getpath($path | split(".")) | .address)}]
+        | map(select(.value != null)) | from_entries)
+    | reduce ($parts | to_entries[]) as $part (.; .[$section] |= setpath($part.key | split("."); $part.value))' "$CONFIG" >"$WORK/staging.json"
   mv "$WORK/staging.json" "$CONFIG"
   save_run "$@"
-  log "deployments/staging.json updated; the replaced fixtures are under retired.$label"
+  log "deployments/staging.json updated; the replaced $section entries are under retired.$label"
 }
 
 deploy_fixtures() {
@@ -248,7 +271,7 @@ redeploy_vault() {
     --argjson spread "$(call "$faucet" "spreadBps()(uint16)")" --argjson cooldown "$(call "$faucet" "cooldown()(uint32)")" \
     '{($path): {address: $vault, deployBlock: $vaultBlock},
       TestTokenFaucet: {address: $faucet, deployBlock: $faucetBlock, spreadBps: $spread, cooldownSeconds: $cooldown}}')"
-  publish_fixtures "$name" "$parts" "$run"
+  publish_parts fixtures "$name" "$parts" "$run"
 }
 
 build_trees() {
@@ -260,12 +283,105 @@ build_trees() {
   (cd "$WORK/xmetro" && git apply "$STAGING/timers.patch")
   for p in contracts script foundry.toml remappings.txt foundry.lock; do cp -R "$ROOT/packages/commission/$p" "$WORK/commission/"; done
   ln -s "$ROOT/packages/commission/lib" "$WORK/commission/lib"
-  log "building the adapter artifact"
-  (cd "$WORK/xmetro" && FOUNDRY_PROFILE=adapter forge build --skip test) >>"$FORGE_LOG" 2>&1 || fail_log "adapter build"
+}
+
+# Deploys a SwapExecutor and a MetroDistributorV1 that uses it, and sets SWAP_EXECUTOR, DISTRIBUTOR and their run files:
+# deploy_executor_and_distributor <xMETRO> <CommissionVault> <forwarder, or zero when it does not exist yet>.
+deploy_executor_and_distributor() {
+  local xmetro="$1" vault="$2" forwarder="$3" router_v2 oneinch
+  router_v2="$(cfg .external.uniswapV2Router)"
+  oneinch="$(cfg .external.oneInchRouter)"
+
+  log "packages/xmetro script/DeploySwapExecutor.s.sol"
+  (cd "$WORK/xmetro" && EXPECTED_CHAIN_ID="$CHAIN_ID" DEPLOYER_ADDRESS="$OWNER" SWAP_EXECUTOR_OWNER="$OWNER" \
+    SWAP_EXECUTOR_ROUTER_V2="$router_v2" SWAP_EXECUTOR_ONEINCH_ROUTER="$oneinch" \
+    FOUNDRY_PROFILE=deploy forge script script/DeploySwapExecutor.s.sol:DeploySwapExecutor \
+    --rpc-url "$RPC_URL" --broadcast --slow "${SCRIPT_SIGNER[@]}") \
+    >>"$FORGE_LOG" 2>&1 || fail_log DeploySwapExecutor.s.sol
+  EXECUTOR_RUN="$WORK/xmetro/broadcast/DeploySwapExecutor.s.sol/$CHAIN_ID/run-latest.json"
+  script_sent "$EXECUTOR_RUN"
+  SWAP_EXECUTOR="$(jq -er .swapExecutor "$WORK/xmetro/deployments/$CHAIN_ID/swap-executor.json")"
+
+  log "packages/xmetro script/DeployMetroDistributor.s.sol"
+  (cd "$WORK/xmetro" && EXPECTED_CHAIN_ID="$CHAIN_ID" DEPLOYER_ADDRESS="$OWNER" DISTRIBUTOR_VERSION=1 \
+    DISTRIBUTOR_OWNER="$OWNER" DISTRIBUTOR_XMETRO="$xmetro" DISTRIBUTOR_COMMISSION_VAULT="$vault" \
+    DISTRIBUTOR_FORWARDER="$forwarder" DISTRIBUTOR_OPERATORS="$STAGING_OPERATOR" DISTRIBUTOR_SWAP_EXECUTOR="$SWAP_EXECUTOR" \
+    FOUNDRY_PROFILE=deploy forge script script/DeployMetroDistributor.s.sol:DeployMetroDistributor \
+    --rpc-url "$RPC_URL" --broadcast --slow "${SCRIPT_SIGNER[@]}") \
+    >>"$FORGE_LOG" 2>&1 || fail_log DeployMetroDistributor.s.sol
+  DISTRIBUTOR_RUN="$WORK/xmetro/broadcast/DeployMetroDistributor.s.sol/$CHAIN_ID/run-latest.json"
+  script_sent "$DISTRIBUTOR_RUN"
+  DISTRIBUTOR="$(jq -er .distributor "$WORK/xmetro/deployments/$CHAIN_ID/metro-distributor-v1.json")"
+}
+
+# verify_distributor <xMETRO> <CommissionVault> <forwarder>, after the owner batch.
+verify_distributor() {
+  local xmetro="$1" vault="$2" forwarder="$3"
+  expect "xMETRO.rewardDistributor" "$(call "$xmetro" "rewardDistributor()(address)")" "$DISTRIBUTOR"
+  expect "CommissionVault.distributor" "$(call "$vault" "distributor()(address)")" "$DISTRIBUTOR"
+  expect "MetroDistributorV1.owner" "$(call "$DISTRIBUTOR" "owner()(address)")" "$OWNER"
+  expect "MetroDistributorV1.operators(operator)" "$(call "$DISTRIBUTOR" "operators(address)(bool)" "$STAGING_OPERATOR")" true
+  expect "MetroDistributorV1.commissionVault" "$(call "$DISTRIBUTOR" "commissionVault()(address)")" "$vault"
+  expect "MetroDistributorV1.forwarder" "$(call "$DISTRIBUTOR" "forwarder()(address)")" "$forwarder"
+  expect "MetroDistributorV1.swapExecutor" "$(call "$DISTRIBUTOR" "swapExecutor()(address)")" "$SWAP_EXECUTOR"
+  expect "SwapExecutor.owner" "$(call "$SWAP_EXECUTOR" "owner()(address)")" "$OWNER"
+  expect "SwapExecutor.callers(distributor)" "$(call "$SWAP_EXECUTOR" "callers(address)(bool)" "$DISTRIBUTOR")" true
+  expect "SwapExecutor.routerV2" "$(call "$SWAP_EXECUTOR" "routerV2()(address)")" "$(cfg .external.uniswapV2Router)"
+  expect "SwapExecutor.oneInchRouter" "$(call "$SWAP_EXECUTOR" "oneInchRouter()(address)")" "$(cfg .external.oneInchRouter)"
+  expect "RateLimitedForwarder.recipient" "$(call "$forwarder" "recipient()(address)")" "$DISTRIBUTOR"
+}
+
+# Replaces MetroDistributorV1 on the current system. xMETRO, the CommissionVault and the forwarder stay and are rebound.
+deploy_distributor() {
+  build_trees
+  local usdc xmetro vault forwarder old
+  usdc="$(cfg .fixtures.tokens.TestUSDC.address)"
+  xmetro="$(cfg .system.contracts.xMETRO.address)"
+  vault="$(cfg .system.contracts.CommissionVault.address)"
+  forwarder="$(cfg .system.contracts.RateLimitedForwarder.address)"
+  old="$(cfg .system.contracts.MetroDistributorV1.address)"
+  expect "xMETRO.rewardDistributor before the swap" "$(call "$xmetro" "rewardDistributor()(address)")" "$old"
+
+  deploy_executor_and_distributor "$xmetro" "$vault" "$forwarder"
+  local distributor="$DISTRIBUTOR" swap_executor="$SWAP_EXECUTOR"
+
+  log "owner batch from DeployMetroDistributor"
+  send "$vault" "setDistributor(address)" "$distributor" >/dev/null
+  send "$distributor" "setCommissionVault(address)" "$vault" >/dev/null
+  if [[ "$DISTRIBUTOR_MAX_COMMISSION_SPLIT_BPS" != 0 ]]; then
+    send "$distributor" "setMaxCommissionSplitBps(uint16)" "$DISTRIBUTOR_MAX_COMMISSION_SPLIT_BPS" >/dev/null
+  fi
+  send "$xmetro" "setRewardDistributor(address)" "$distributor" >/dev/null
+  send "$forwarder" "setRecipient(address)" "$distributor" >/dev/null
+  send "$swap_executor" "setCaller(address,bool)" "$distributor" true >/dev/null
+
+  # The forwarder no longer pays the old distributor, so what it still holds is final.
+  local stranded
+  stranded="$(call "$usdc" "balanceOf(address)(uint256)" "$old")"
+  if [[ "$stranded" != 0 ]]; then
+    log "moving $stranded TestUSDC from the old distributor to the new one"
+    send "$old" "rescueTokens(address,address,uint256)" "$usdc" "$distributor" "$stranded" >/dev/null
+  fi
+
+  log "verifying bindings"
+  verify_distributor "$xmetro" "$vault" "$forwarder"
+  expect "old distributor TestUSDC" "$(call "$usdc" "balanceOf(address)(uint256)" "$old")" 0
+
+  local commit parts
+  commit="$(git -C "$ROOT" rev-parse --short HEAD)"
+  parts="$(jq -n --arg commit "$commit" \
+    --arg distributor "$distributor" --argjson distributorBlock "$(broadcast_block "$DISTRIBUTOR_RUN" "$distributor")" \
+    --arg swapExecutor "$swap_executor" --argjson swapExecutorBlock "$(broadcast_block "$EXECUTOR_RUN" "$swap_executor")" \
+    '{"contracts.MetroDistributorV1": {address: $distributor, deployBlock: $distributorBlock, sourceCommit: $commit},
+      "contracts.SwapExecutor": {address: $swapExecutor, deployBlock: $swapExecutorBlock, sourceCommit: $commit}}')"
+  publish_parts system distributor "$parts" "$EXECUTOR_RUN" "$DISTRIBUTOR_RUN" \
+    "$WORK/xmetro/deployments/$CHAIN_ID/swap-executor.json" "$WORK/xmetro/deployments/$CHAIN_ID/metro-distributor-v1.json"
 }
 
 deploy_system() {
   build_trees
+  log "building the adapter artifact"
+  (cd "$WORK/xmetro" && FOUNDRY_PROFILE=adapter forge build --skip test) >>"$FORGE_LOG" 2>&1 || fail_log "adapter build"
   local usdc thor ythor router_v2 start
   usdc="$(cfg .fixtures.tokens.TestUSDC.address)"
   thor="$(cfg .fixtures.tokens.TestTHOR.address)"
@@ -339,26 +455,8 @@ deploy_system() {
   script_sent "$vault_run"
   vault="$(jq -er 'first(.receipts[] | select(.contractAddress != null) | .contractAddress)' "$vault_run")"
 
-  log "packages/xmetro script/DeploySwapExecutor.s.sol"
-  (cd "$WORK/xmetro" && SWAP_EXECUTOR_OWNER="$OWNER" SWAP_EXECUTOR_ROUTER_V2="$router_v2" \
-    SWAP_EXECUTOR_ONEINCH_ROUTER="$ONEINCH_ROUTER" \
-    FOUNDRY_PROFILE=deploy forge script script/DeploySwapExecutor.s.sol:DeploySwapExecutor \
-    --rpc-url "$RPC_URL" --broadcast --slow "${SCRIPT_SIGNER[@]}") \
-    >>"$FORGE_LOG" 2>&1 || fail_log DeploySwapExecutor.s.sol
-  local executor_run="$WORK/xmetro/broadcast/DeploySwapExecutor.s.sol/$CHAIN_ID/run-latest.json" swap_executor
-  script_sent "$executor_run"
-  swap_executor="$(jq -er .swapExecutor "$WORK/xmetro/deployments/$CHAIN_ID/swap-executor.json")"
-
-  log "packages/xmetro script/DeployMetroDistributor.s.sol"
-  (cd "$WORK/xmetro" && DISTRIBUTOR_VERSION=1 DISTRIBUTOR_OWNER="$OWNER" DISTRIBUTOR_XMETRO="$xmetro" \
-    DISTRIBUTOR_COMMISSION_VAULT="$vault" DISTRIBUTOR_FORWARDER="$ZERO" DISTRIBUTOR_OPERATORS="$STAGING_OPERATOR" \
-    DISTRIBUTOR_SWAP_EXECUTOR="$swap_executor" \
-    FOUNDRY_PROFILE=deploy forge script script/DeployMetroDistributor.s.sol:DeployMetroDistributor \
-    --rpc-url "$RPC_URL" --broadcast --slow "${SCRIPT_SIGNER[@]}") \
-    >>"$FORGE_LOG" 2>&1 || fail_log DeployMetroDistributor.s.sol
-  local distributor_run="$WORK/xmetro/broadcast/DeployMetroDistributor.s.sol/$CHAIN_ID/run-latest.json" distributor
-  script_sent "$distributor_run"
-  distributor="$(jq -er .distributor "$WORK/xmetro/deployments/$CHAIN_ID/metro-distributor-v1.json")"
+  deploy_executor_and_distributor "$xmetro" "$vault" "$ZERO"
+  local distributor="$DISTRIBUTOR" swap_executor="$SWAP_EXECUTOR" distributor_run="$DISTRIBUTOR_RUN" executor_run="$EXECUTOR_RUN"
 
   log "RateLimitedForwarder, owned by the staging owner (the production script requires a Safe owner)"
   local initcode args forwarder forwarder_tx
@@ -396,18 +494,9 @@ deploy_system() {
   send "$usdc" "mint(address,uint256)" "$forwarder" "$FORWARDER_FUNDING" >/dev/null
 
   log "verifying bindings and the short-timer bytecode"
-  expect "xMETRO.rewardDistributor" "$(call "$xmetro" "rewardDistributor()(address)")" "$distributor"
+  verify_distributor "$xmetro" "$vault" "$forwarder"
   expect "xMETRO.migrationEscrow" "$(call "$xmetro" "migrationEscrow()(address)")" "$escrow"
   expect "xMETRO.deFiAdapter" "$(call "$xmetro" "deFiAdapter()(address)")" "$proxy"
-  expect "CommissionVault.distributor" "$(call "$vault" "distributor()(address)")" "$distributor"
-  expect "MetroDistributorV1.commissionVault" "$(call "$distributor" "commissionVault()(address)")" "$vault"
-  expect "MetroDistributorV1.forwarder" "$(call "$distributor" "forwarder()(address)")" "$forwarder"
-  expect "MetroDistributorV1.swapExecutor" "$(call "$distributor" "swapExecutor()(address)")" "$swap_executor"
-  expect "SwapExecutor.owner" "$(call "$swap_executor" "owner()(address)")" "$OWNER"
-  expect "SwapExecutor.callers(distributor)" "$(call "$swap_executor" "callers(address)(bool)" "$distributor")" true
-  expect "SwapExecutor.routerV2" "$(call "$swap_executor" "routerV2()(address)")" "$router_v2"
-  expect "SwapExecutor.oneInchRouter" "$(call "$swap_executor" "oneInchRouter()(address)")" "$ONEINCH_ROUTER"
-  expect "RateLimitedForwarder.recipient" "$(call "$forwarder" "recipient()(address)")" "$distributor"
   expect "RateLimitedForwarder.paused after unpause" "$(call "$forwarder" "paused()(bool)")" false
   expect "METRO.isMinter(owner)" "$(call "$metro" "isMinter(address)(bool)" "$OWNER")" false
   local artifact="$WORK/xmetro/out-deploy/xMETRO.sol/xMETRO.json"
@@ -469,4 +558,5 @@ case "$TARGET" in
   system) deploy_system ;;
   fixtures) deploy_fixtures ;;
   uthor | ythor) redeploy_vault "$TARGET" ;;
+  distributor) deploy_distributor ;;
 esac

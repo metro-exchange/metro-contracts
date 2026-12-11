@@ -50,7 +50,7 @@ The tokens extend `ERC20Mintable` (owner-only mint) and the vaults (yTHOR, uTHOR
 
 ## Deploying
 
-Requirements: Foundry 1.7.1, `jq`, and for live deploys the 1Password CLI (`op`) signed in to the Thorswap vault. Install the package dependencies once:
+Requirements: Foundry 1.7.1, `jq`, and for live deploys either the 1Password CLI (`op`) signed in to the Thorswap vault or the seed phrase in `STAGING_MNEMONIC`. Install the package dependencies once:
 
 ```bash
 (cd packages/xmetro && forge install foundry-rs/forge-std@v1.12.0 OpenZeppelin/openzeppelin-contracts@v5.5.0 --no-git)
@@ -68,6 +68,8 @@ staging/script/deploy.sh uthor             # rehearse replacing uTHOR alone, and
 staging/script/deploy.sh uthor --live
 staging/script/deploy.sh ythor             # rehearse replacing yTHOR alone, and the faucet, which holds its address
 staging/script/deploy.sh ythor --live      # then a system deploy: the escrow holds the yTHOR address too
+staging/script/deploy.sh distributor       # rehearse replacing MetroDistributorV1 and its SwapExecutor on the current system
+staging/script/deploy.sh distributor --live
 ```
 
 Always run the rehearsal first. It starts `anvil` on a fork of Base, deploys as the staging owner and writes the result to `staging/output/<layer>-rehearsal.json`. Set `BASE_RPC_URL` to a private RPC; the public one rate-limits.
@@ -75,7 +77,7 @@ Always run the rehearsal first. It starts `anvil` on a fork of Base, deploys as 
 A live deploy:
 
 1. Refuses to run with uncommitted changes under `packages/` or `staging/`, so the recorded source commit is exact.
-2. Reads the seed phrase from 1Password (`STAGING_SIGNER_OP_REF` in [`staging.env`](staging.env)) into a private temp file that is deleted on exit, and checks that it derives the staging owner.
+2. Reads the seed phrase from 1Password (`STAGING_SIGNER_OP_REF` in [`staging.env`](staging.env)), or from the `STAGING_MNEMONIC` environment variable when it is set, into a private temp file that is deleted on exit, and checks that it derives the staging owner.
 3. Asks you to type `deploy`.
 4. Writes the new layer into `deployments/staging.json`, moves the previous addresses to `retired.<layer>-<date>`, and saves the receipts in `staging/runs/`. Commit both.
 
@@ -91,6 +93,17 @@ All deploy parameters are in [`staging.env`](staging.env); fixture addresses com
 6. Checks every binding and that xMETRO's runtime code matches the short-timer build.
 
 MetroDistributorV1 swaps through a deployed SwapExecutor. The executor gets both routers from `deployments/staging.json` (`external.uniswapV2Router`, `external.oneInchRouter`) and the owner batch whitelists the distributor on it. Staging buybacks use dexType 0 against the METRO/USDC V2 pair; 1inch has no route for TestUSDC and staging METRO.
+
+### What a distributor deploy does
+
+It replaces MetroDistributorV1 and leaves the rest of the system in place, so stakes, the migration window and the funded forwarder carry over. Use it when only the distributor or `packages/swap` changed.
+
+1. Runs `DeploySwapExecutor.s.sol` and `DeployMetroDistributor.s.sol` (V1) against the current xMETRO, CommissionVault and RateLimitedForwarder from `deployments/staging.json`.
+2. Sends the owner batch: `CommissionVault.setDistributor`, `distributor.setCommissionVault`, `xMETRO.setRewardDistributor`, `forwarder.setRecipient` and `SwapExecutor.setCaller`.
+3. Moves any TestUSDC left on the old distributor to the new one.
+4. Checks every binding, then replaces `system.contracts.MetroDistributorV1` and `system.contracts.SwapExecutor` in `deployments/staging.json`. Each of the two carries its own `sourceCommit`, because `system.sourceCommit` still describes the other contracts. The old addresses go to `retired.distributor-<date>`.
+
+Afterwards update the MetroDistributorV1 address and deploy block in the metro repo files listed below, and add the SwapExecutor where the app needs it.
 
 ### After a system deploy
 
