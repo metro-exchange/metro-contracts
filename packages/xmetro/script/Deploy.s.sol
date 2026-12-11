@@ -34,6 +34,7 @@ contract Deploy is DeFiAdapterScriptBase {
         uint256 chainId;
         address deployer;
         uint256 deploymentNonce;
+        bool externalTokens;
         address metro;
         bytes32 metroCodehash;
         address xMETRO;
@@ -175,6 +176,18 @@ contract Deploy is DeFiAdapterScriptBase {
         uint256 deadlineYThor;
         string adapterArtifact;
         bytes32 adapterInitcodeHash;
+        address existingMetro;
+        address existingCore;
+    }
+
+    struct Predicted {
+        address metro;
+        address core;
+        address implementation;
+        address proxy;
+        address distributor;
+        address escrow;
+        address executor;
     }
 
     function run() external {
@@ -184,29 +197,24 @@ contract Deploy is DeFiAdapterScriptBase {
         require(keccak256(implementationInitCode) == input.adapterInitcodeHash, "Deploy: Adapter artifact mismatch");
         uint256 startingNonce = vm.getNonce(input.deployer);
 
-        address predictedMetro = vm.computeCreateAddress(input.deployer, startingNonce);
-        address predictedCore = vm.computeCreateAddress(input.deployer, startingNonce + 1);
-        address predictedImplementation = vm.computeCreateAddress(input.deployer, startingNonce + 2);
-        address predictedProxy = vm.computeCreateAddress(input.deployer, startingNonce + 3);
-        address predictedDistributor = vm.computeCreateAddress(input.deployer, startingNonce + 4);
-        address predictedEscrow = vm.computeCreateAddress(input.deployer, startingNonce + 5);
-        address predictedExecutor = vm.computeCreateAddress(input.deployer, startingNonce + 6);
-        require(
-            predictedMetro.code.length == 0 && predictedCore.code.length == 0
-                && predictedImplementation.code.length == 0 && predictedProxy.code.length == 0
-                && predictedDistributor.code.length == 0 && predictedEscrow.code.length == 0
-                && predictedExecutor.code.length == 0,
-            "Deploy: predicted address occupied"
-        );
-        _requireCommissionVault(input, predictedDistributor);
+        Predicted memory predicted = _predict(input, startingNonce);
+        _requireCommissionVault(input, predicted.distributor);
 
         if (input.deployerPk != 0) vm.startBroadcast(input.deployerPk);
         else vm.startBroadcast(input.deployer);
 
-        MetroToken metro = new MetroToken(input.metroName, input.metroSymbol, input.deployer);
-        xMETRO core = new xMETRO(
-            input.deployer, address(metro), input.usdc, input.migrationRewardExcludedAddress, input.yThorRewardWeightBps
-        );
+        MetroToken metro = MetroToken(input.existingMetro);
+        xMETRO core = xMETRO(input.existingCore);
+        if (input.existingMetro == address(0)) {
+            metro = new MetroToken(input.metroName, input.metroSymbol, input.deployer);
+            core = new xMETRO(
+                input.deployer,
+                address(metro),
+                input.usdc,
+                input.migrationRewardExcludedAddress,
+                input.yThorRewardWeightBps
+            );
+        }
         address implementation = _deployCreationCode(implementationInitCode);
         bytes memory initData =
             abi.encodeCall(IXMetroDeFiAdapterAdmin.initialize, (address(core), input.usdc, address(metro)));
@@ -218,10 +226,10 @@ contract Deploy is DeFiAdapterScriptBase {
         SwapExecutor executor = new SwapExecutor(input.deployer, input.routerV2, input.oneInchRouter);
 
         require(
-            address(metro) == predictedMetro && address(core) == predictedCore
-                && implementation == predictedImplementation && proxy == predictedProxy
-                && address(distributor) == predictedDistributor && address(escrow) == predictedEscrow
-                && address(executor) == predictedExecutor,
+            address(metro) == predicted.metro && address(core) == predicted.core
+                && implementation == predicted.implementation && proxy == predicted.proxy
+                && address(distributor) == predicted.distributor && address(escrow) == predicted.escrow
+                && address(executor) == predicted.executor,
             "Deploy: CREATE address mismatch"
         );
         _requireImplementation(implementation, 2);
@@ -271,6 +279,66 @@ contract Deploy is DeFiAdapterScriptBase {
         _verifyDistribution(input, core, distributor, executor);
         _writeAddresses(_addressesPath(), output);
         _logDeployment(output);
+    }
+
+    /// @dev With EXISTING_METRO and EXISTING_XMETRO set, those two are used as deployed and only the
+    ///      other five contracts are created, so they take the deployer's next five nonces.
+    function _predict(Input memory input, uint256 nonce) internal view returns (Predicted memory p) {
+        if (input.existingMetro == address(0)) {
+            p.metro = vm.computeCreateAddress(input.deployer, nonce);
+            p.core = vm.computeCreateAddress(input.deployer, nonce + 1);
+            require(p.metro.code.length == 0 && p.core.code.length == 0, "Deploy: predicted address occupied");
+            nonce += 2;
+        } else {
+            p.metro = input.existingMetro;
+            p.core = input.existingCore;
+            _requireUnusedTokens(input);
+        }
+        p.implementation = vm.computeCreateAddress(input.deployer, nonce);
+        p.proxy = vm.computeCreateAddress(input.deployer, nonce + 1);
+        p.distributor = vm.computeCreateAddress(input.deployer, nonce + 2);
+        p.escrow = vm.computeCreateAddress(input.deployer, nonce + 3);
+        p.executor = vm.computeCreateAddress(input.deployer, nonce + 4);
+        require(
+            p.implementation.code.length == 0 && p.proxy.code.length == 0 && p.distributor.code.length == 0
+                && p.escrow.code.length == 0 && p.executor.code.length == 0,
+            "Deploy: predicted address occupied"
+        );
+    }
+
+    /// @dev Existing tokens were deployed by other accounts, so everything the constructors fix is read
+    ///      back, and both must still be untouched: owned by the deployer, nothing minted, nothing wired.
+    function _requireUnusedTokens(Input memory input) internal view {
+        require(
+            input.existingMetro.code.length != 0 && input.existingCore.code.length != 0,
+            "Deploy: existing token no code"
+        );
+        MetroToken metro = MetroToken(input.existingMetro);
+        xMETRO core = xMETRO(input.existingCore);
+        require(
+            keccak256(bytes(metro.name())) == keccak256(bytes(input.metroName))
+                && keccak256(bytes(metro.symbol())) == keccak256(bytes(input.metroSymbol))
+                && metro.cap() == 100_000_000 ether,
+            "Deploy: existing METRO mismatch"
+        );
+        require(
+            metro.owner() == input.deployer && metro.pendingOwner() == address(0) && metro.totalSupply() == 0
+                && !metro.isMinter(input.existingCore) && !metro.isMinter(input.deployer),
+            "Deploy: existing METRO already used"
+        );
+        require(
+            address(core.METRO()) == input.existingMetro && address(core.rewardToken()) == input.usdc
+                && core.migrationRewardExcludedAddress() == input.migrationRewardExcludedAddress
+                && core.yThorRewardWeightBps() == input.yThorRewardWeightBps,
+            "Deploy: existing xMETRO mismatch"
+        );
+        require(
+            core.owner() == input.deployer && core.pendingOwner() == address(0) && core.totalSupply() == 0
+                && !core.paused() && core.forfeitureRecipient() == input.migrationRewardExcludedAddress
+                && address(core.deFiAdapter()) == address(0) && address(core.migrationEscrow()) == address(0)
+                && address(core.rewardDistributor()) == address(0),
+            "Deploy: existing xMETRO already used"
+        );
     }
 
     function _loadAndValidateInput() internal view returns (Input memory i) {
@@ -398,6 +466,12 @@ contract Deploy is DeFiAdapterScriptBase {
         );
         i.adapterArtifact = vm.envOr("ADAPTER_ARTIFACT", DEFAULT_ADAPTER_ARTIFACT);
         i.adapterInitcodeHash = vm.envBytes32("EXPECTED_ADAPTER_INITCODE_HASH");
+        i.existingMetro = vm.envOr("EXISTING_METRO", address(0));
+        i.existingCore = vm.envOr("EXISTING_XMETRO", address(0));
+        require(
+            (i.existingMetro == address(0)) == (i.existingCore == address(0)),
+            "Deploy: existing METRO and xMETRO go together"
+        );
     }
 
     function _configureAdapter(IXMetroDeFiAdapterAdmin adapter, xMETRO core, Input memory i, Addresses memory a)
@@ -448,6 +522,7 @@ contract Deploy is DeFiAdapterScriptBase {
         a.chainId = block.chainid;
         a.deployer = i.deployer;
         a.deploymentNonce = startingNonce;
+        a.externalTokens = i.existingMetro != address(0);
         a.metro = address(metro);
         a.metroCodehash = address(metro).codehash;
         a.xMETRO = address(core);
@@ -803,6 +878,7 @@ contract Deploy is DeFiAdapterScriptBase {
         json = vm.serializeUint(obj, "chainId", a.chainId);
         json = vm.serializeAddress(obj, "deployer", a.deployer);
         json = vm.serializeUint(obj, "deploymentNonce", a.deploymentNonce);
+        json = vm.serializeBool(obj, "externalTokens", a.externalTokens);
         json = vm.serializeAddress(obj, "metro", a.metro);
         json = vm.serializeBytes32(obj, "metroCodehash", a.metroCodehash);
         json = vm.serializeAddress(obj, "xMETRO", a.xMETRO);

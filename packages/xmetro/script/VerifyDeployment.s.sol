@@ -36,14 +36,21 @@ contract VerifyDeployment is DeFiAdapterScriptBase {
         address distributorAddress = record.readAddress(".rewardDistributor");
         address escrowAddress = record.readAddress(".escrow");
         address executorAddress = record.readAddress(".swapExecutor");
+        // METRO and xMETRO deployed by other accounts are not at the deployer's nonces; the other five follow on.
+        if (!record.readBool(".externalTokens")) {
+            require(
+                metroAddress == vm.computeCreateAddress(deployer, nonce)
+                    && coreAddress == vm.computeCreateAddress(deployer, nonce + 1),
+                "VerifyDeploy: CREATE addresses"
+            );
+            nonce += 2;
+        }
         require(
-            metroAddress == vm.computeCreateAddress(deployer, nonce)
-                && coreAddress == vm.computeCreateAddress(deployer, nonce + 1)
-                && implementation == vm.computeCreateAddress(deployer, nonce + 2)
-                && proxy == vm.computeCreateAddress(deployer, nonce + 3)
-                && distributorAddress == vm.computeCreateAddress(deployer, nonce + 4)
-                && escrowAddress == vm.computeCreateAddress(deployer, nonce + 5)
-                && executorAddress == vm.computeCreateAddress(deployer, nonce + 6),
+            implementation == vm.computeCreateAddress(deployer, nonce)
+                && proxy == vm.computeCreateAddress(deployer, nonce + 1)
+                && distributorAddress == vm.computeCreateAddress(deployer, nonce + 2)
+                && escrowAddress == vm.computeCreateAddress(deployer, nonce + 3)
+                && executorAddress == vm.computeCreateAddress(deployer, nonce + 4),
             "VerifyDeploy: CREATE addresses"
         );
         _requireCodehash(metroAddress, record.readBytes32(".metroCodehash"));

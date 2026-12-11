@@ -10,6 +10,7 @@ import {Deploy} from "../../script/Deploy.s.sol";
 import {UpgradeDeFiAdapter} from "../../script/UpgradeDeFiAdapter.s.sol";
 import {ReplaceDeFiAdapter} from "../../script/ReplaceDeFiAdapter.s.sol";
 import {VerifyDeployment} from "../../script/VerifyDeployment.s.sol";
+import {DeployMetroToken, DeployXMetroCore} from "../../script/DeployTokens.s.sol";
 import {IXMetroDeFiAdapterAdmin} from "../../script/DeFiAdapterScriptBase.sol";
 import {ThorMigrationEscrow} from "../../src/ThorMigrationEscrow.sol";
 import {MetroDistributorV1} from "../../src/MetroDistributorV1.sol";
@@ -103,7 +104,68 @@ contract DeployScriptTest is Test {
         _restore(initialState);
         _targetOwnerIsDeployer();
         _restore(initialState);
+        _tokensDeployedByOtherAccounts();
+        _restore(initialState);
         _fullDryRunUsesReleaseArtifactsAndReadsEveryBinding();
+    }
+
+    function _tokensDeployedByOtherAccounts() private {
+        address deployer = vm.addr(DEPLOYER_KEY);
+        address metroDeployer = vm.addr(0xA11CE);
+        address coreDeployer = vm.addr(0xB0B);
+        address expectedMetro = vm.computeCreateAddress(metroDeployer, vm.getNonce(metroDeployer));
+        address expectedCore = vm.computeCreateAddress(coreDeployer, vm.getNonce(coreDeployer));
+        _set("OWNER", deployer);
+        _set("TOKEN_OWNER", deployer);
+        _set("METRO_DEPLOYER_ADDRESS", metroDeployer);
+        _set("METRO_DEPLOYER_PRIVATE_KEY", uint256(0xA11CE));
+        _set("XMETRO_DEPLOYER_ADDRESS", coreDeployer);
+        _set("XMETRO_DEPLOYER_PRIVATE_KEY", uint256(0xB0B));
+
+        _set("EXPECTED_METRO_ADDRESS", expectedCore);
+        DeployMetroToken metroScript = new DeployMetroToken();
+        vm.expectRevert("DeployMetroToken: unexpected address");
+        metroScript.run();
+        _set("EXPECTED_METRO_ADDRESS", expectedMetro);
+        assertEq(metroScript.run(), expectedMetro);
+
+        _set("EXISTING_METRO", expectedMetro);
+        vm.expectRevert("Deploy: existing METRO and xMETRO go together");
+        deployScript.run();
+        _set("EXPECTED_XMETRO_ADDRESS", expectedCore);
+        assertEq(new DeployXMetroCore().run(), expectedCore);
+        _set("EXISTING_XMETRO", expectedCore);
+
+        uint256 used = vm.snapshotState();
+        vm.prank(deployer);
+        MetroToken(expectedMetro).setMinter(deployer, true);
+        vm.expectRevert("Deploy: existing METRO already used");
+        deployScript.run();
+        _restore(used);
+        _set("OWNER", deployer);
+        _set("EXISTING_METRO", expectedMetro);
+        _set("EXISTING_XMETRO", expectedCore);
+        _set("YTHOR_REWARD_WEIGHT_BPS", 17_501);
+        vm.expectRevert("Deploy: existing xMETRO mismatch");
+        deployScript.run();
+        _set("YTHOR_REWARD_WEIGHT_BPS", 17_500);
+
+        uint256 startingNonce = vm.getNonce(deployer);
+        deployScript.run();
+        string memory record = vm.readFile(_deploymentPath());
+        assertTrue(record.readBool(".externalTokens"));
+        assertEq(record.readAddress(".metro"), expectedMetro);
+        assertEq(record.readAddress(".xMETRO"), expectedCore);
+        assertEq(record.readAddress(".deFiAdapterImplementation"), vm.computeCreateAddress(deployer, startingNonce));
+        assertEq(record.readAddress(".swapExecutor"), vm.computeCreateAddress(deployer, startingNonce + 4));
+        assertEq(vm.getNonce(metroDeployer), 1);
+        assertEq(vm.getNonce(coreDeployer), 1);
+        assertEq(MetroToken(expectedMetro).owner(), deployer);
+        assertTrue(MetroToken(expectedMetro).isMinter(expectedCore));
+        assertEq(XMetroCore(expectedCore).migrationEscrow(), record.readAddress(".escrow"));
+        vm.setEnv("DEPLOYMENT_JSON", _deploymentPath());
+        new VerifyDeployment().run();
+        _setRequiredEnvironment();
     }
 
     function _targetOwnerIsDeployer() private {
@@ -590,6 +652,8 @@ contract DeployScriptTest is Test {
     }
 
     function _setRequiredEnvironment() private {
+        _set("EXISTING_METRO", address(0));
+        _set("EXISTING_XMETRO", address(0));
         _set("EXPECTED_CHAIN_ID", block.chainid);
         _set("DEPLOYER_PRIVATE_KEY", DEPLOYER_KEY);
         _set("DEPLOYER_ADDRESS", vm.addr(DEPLOYER_KEY));
