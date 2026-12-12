@@ -4,7 +4,10 @@ pragma solidity ^0.8.26;
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {ICommissionVault} from "./interfaces/ICommissionVault.sol";
+import {IXMetroStaking} from "./interfaces/IXMetroStaking.sol";
+import {ISwapExecutor} from "@metro/swap/src/ISwapExecutor.sol";
 
 contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
     using SafeERC20 for IERC20;
@@ -54,6 +57,12 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
 
     // Migration
     bool public migrationFinalized;
+
+    address public swapExecutor;
+    address public xMetro;
+    mapping(address => bool) public payoutTokenAllowed;
+    mapping(bytes32 => address) public payoutTokenPreference;
+    mapping(bytes32 => address) public payoutTokenOverride;
 
     // ── Modifiers ─────────────────────────────────────────────
 
@@ -167,6 +176,25 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
         emit IncomingProcessed(mustRetain, surplus);
     }
 
+    /// @inheritdoc ICommissionVault
+    function convertEligible(
+        address token,
+        string[] calldata codes,
+        uint256 minAmountOut,
+        uint256 deadline,
+        bytes calldata swapData
+    ) external onlyOperator nonReentrant whenNotPaused {
+        if (token == address(0)) revert ZeroPayoutToken();
+        (address[] memory payouts, uint256[] memory amounts, uint256 totalIn) =
+            _settleEligible(codes, token, minClaimAmount);
+        if (totalIn == 0) {
+            return;
+        }
+
+        uint256 amountOut = _swapOwed(token, totalIn, minAmountOut, deadline, swapData);
+        _payConverted(token, payouts, amounts, totalIn, amountOut);
+    }
+
     // ── Public functions ──────────────────────────────────────
 
     /// @inheritdoc ICommissionVault
@@ -203,25 +231,37 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
     /// @inheritdoc ICommissionVault
     function claim(string calldata code) external whenNotPaused nonReentrant {
         bytes32 codeHash = keccak256(bytes(code));
+        if (payoutToken(codeHash) != address(0)) revert PaidInToken();
+        usdc.safeTransfer(msg.sender, _settleOwnClaim(codeHash));
+    }
 
-        if (!(msg.sender == payoutAddress[codeHash])) revert WrongSender();
+    /// @inheritdoc ICommissionVault
+    function claimConverted(string calldata code, uint256 minAmountOut, uint256 deadline, bytes calldata swapData)
+        external
+        whenNotPaused
+        nonReentrant
+    {
+        bytes32 codeHash = keccak256(bytes(code));
+        address token = payoutToken(codeHash);
+        if (token == address(0)) revert PaidInUsdc();
+        uint256 owed = _settleOwnClaim(codeHash);
 
-        uint256 cumulative = cumulativeAmount[codeHash];
-        uint256 alreadyClaimed = claimed[codeHash];
-        if (!(cumulative > alreadyClaimed)) revert NothingToClaim();
+        uint256 amountOut = _swapOwed(token, owed, minAmountOut, deadline, swapData);
+        IERC20(token).safeTransfer(msg.sender, amountOut);
+        emit CommissionsConverted(token, 1, owed, amountOut);
+    }
 
-        uint256 claimable = cumulative - alreadyClaimed;
-        if (!(claimable >= minClaimAmount)) revert BelowMinimumClaim();
+    /// @inheritdoc ICommissionVault
+    function setPayoutToken(string calldata code, address token) external whenNotPaused {
+        bytes32 codeHash = keccak256(bytes(code));
+        address current = payoutAddress[codeHash];
+        if (current == address(0)) revert CodeNotOnChain();
+        if (msg.sender != current) revert WrongSender();
+        _requireSelectable(token);
 
-        uint256 balance = usdc.balanceOf(address(this));
-        if (!(claimable <= balance)) revert VaultUnderfunded();
+        payoutTokenPreference[codeHash] = token;
 
-        claimed[codeHash] = cumulative;
-        totalClaimed += claimable;
-
-        usdc.safeTransfer(msg.sender, claimable);
-
-        emit CommissionClaimed(codeHash, msg.sender, claimable, claimed[codeHash]);
+        emit PayoutTokenSet(codeHash, token);
     }
 
     // ── Payout address changes ──
@@ -299,6 +339,13 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
     }
 
     // ── View functions ────────────────────────────────────────
+
+    /// @inheritdoc ICommissionVault
+    function payoutToken(bytes32 codeHash) public view returns (address) {
+        address forced = payoutTokenOverride[codeHash];
+        address selected = forced != address(0) ? forced : payoutTokenPreference[codeHash];
+        return payoutTokenAllowed[selected] ? selected : address(0);
+    }
 
     /// @inheritdoc ICommissionVault
     function entitlements(bytes32 codeHash) external view returns (address, uint256) {
@@ -403,100 +450,15 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
 
     /// @inheritdoc ICommissionVault
     function ownerDistribute(string[] calldata codes) external onlyOwner nonReentrant whenNotPaused {
-        // Push each code's owed balance to its ACTIVE payout address — the same
-        // amount an affiliate would `claim`, paid to the same address. Reuses the
-        // CommissionClaimed event so the vault-events indexer records each as a claim.
-        // The contract cannot enumerate codes (mappings aren't iterable), so the owner
-        // supplies the list in batches; for a migration, page over all codes until
-        // totalClaimed == totalOwed, then rescueToken the dust.
-        // Gated by whenNotPaused (a migration is a deliberate, unpaused op — the
-        // guardian's pause must still freeze all outbound USDC). Codes with a pending
-        // payout change are SKIPPED: that address is mid-recovery (likely a
-        // key-compromise), and force-pushing to the old address would override the
-        // timelock's whole purpose. Resolve pending changes, then re-run the sweep.
-        uint256 len = codes.length;
-        if (!(len > 0)) revert EmptyBatch();
-        if (!(len <= MAX_BATCH_SIZE)) revert BatchTooLarge();
-
-        uint256 totalPaid = 0;
-        uint256 paidCount = 0;
-
-        for (uint256 i = 0; i < len; i++) {
-            bytes32 codeHash = keccak256(bytes(codes[i]));
-            address payout = payoutAddress[codeHash];
-            if (payout == address(0)) {
-                continue; // never bound on-chain
-            }
-            if (pendingPayoutChange[codeHash].effectiveAt != 0) {
-                continue; // a payout change is in flight — never override its timelock
-            }
-
-            uint256 owed = cumulativeAmount[codeHash] - claimed[codeHash];
-            if (owed == 0) {
-                continue; // already fully paid
-            }
-
-            claimed[codeHash] = cumulativeAmount[codeHash];
-            totalPaid += owed;
-            paidCount++;
-
-            usdc.safeTransfer(payout, owed);
-
-            emit CommissionClaimed(codeHash, payout, owed, claimed[codeHash]);
-        }
-
-        totalClaimed += totalPaid;
-
+        (uint256 paidCount, uint256 totalPaid) = _payEligibleUsdc(codes, 0);
         emit CommissionsDistributed(paidCount, totalPaid);
     }
 
     /// @inheritdoc ICommissionVault
     function distributeEligible(string[] calldata codes) external nonReentrant whenNotPaused {
-        // Backend-triggered threshold payout (ENG-2384): forces an EARLY payout of
-        // exactly what each affiliate could already claim, to the code's own
-        // registered payout address — never a redirection. Auth is deliberately
-        // wider than ownerDistribute (routine op, not a one-shot migration): the
-        // operator runs it, guardian/owner are fallbacks. The extra power this
-        // hands the operator/guardian is bounded to accelerating a payout the
-        // affiliate could take themselves. Unlike ownerDistribute it respects
-        // minClaimAmount, so dust keeps accruing instead of burning gas.
         if (!(msg.sender == operator || msg.sender == guardian || msg.sender == owner)) revert NotAuthorized();
-
-        uint256 len = codes.length;
-        if (!(len > 0)) revert EmptyBatch();
-        if (!(len <= MAX_BATCH_SIZE)) revert BatchTooLarge();
-
-        uint256 totalPaid = 0;
-        uint256 paidCount = 0;
-
-        for (uint256 i = 0; i < len; i++) {
-            bytes32 codeHash = keccak256(bytes(codes[i]));
-            address payout = payoutAddress[codeHash];
-            if (payout == address(0)) {
-                continue; // never bound on-chain
-            }
-            if (pendingPayoutChange[codeHash].effectiveAt != 0) {
-                continue; // a payout change is in flight — never override its timelock
-            }
-
-            uint256 owed = cumulativeAmount[codeHash] - claimed[codeHash];
-            // Explicit owed == 0 keeps the skip correct when minClaimAmount is 0.
-            if (owed == 0 || owed < minClaimAmount) {
-                continue; // nothing owed, or below the payout threshold
-            }
-
-            claimed[codeHash] = cumulativeAmount[codeHash];
-            totalPaid += owed;
-            paidCount++;
-
-            usdc.safeTransfer(payout, owed);
-
-            emit CommissionClaimed(codeHash, payout, owed, claimed[codeHash]);
-        }
-
-        totalClaimed += totalPaid;
-
-        emit EligibleDistribution(msg.sender, paidCount, totalPaid, len - paidCount);
+        (uint256 paidCount, uint256 totalPaid) = _payEligibleUsdc(codes, minClaimAmount);
+        emit EligibleDistribution(msg.sender, paidCount, totalPaid, codes.length - paidCount);
     }
 
     /// @inheritdoc ICommissionVault
@@ -518,6 +480,28 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
         if (!(newDistributor != address(0))) revert ZeroDistributor();
         emit DistributorUpdated(distributor, newDistributor);
         distributor = newDistributor;
+    }
+
+    /// @inheritdoc ICommissionVault
+    function setSwapExecutor(address executor, address xMetro_) external onlyOwner {
+        swapExecutor = executor;
+        xMetro = xMetro_;
+        emit SwapExecutorSet(executor, xMetro_);
+    }
+
+    /// @inheritdoc ICommissionVault
+    function setPayoutTokenAllowed(address token, bool allowed) external onlyOwner {
+        if (token == address(0)) revert ZeroPayoutToken();
+        payoutTokenAllowed[token] = allowed;
+        emit PayoutTokenAllowed(token, allowed);
+    }
+
+    /// @inheritdoc ICommissionVault
+    function ownerSetPayoutToken(string calldata code, address token) external onlyOwner {
+        _requireSelectable(token);
+        bytes32 codeHash = keccak256(bytes(code));
+        payoutTokenOverride[codeHash] = token;
+        emit PayoutTokenOverridden(codeHash, token);
     }
 
     /// @inheritdoc ICommissionVault
@@ -607,4 +591,120 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
         pendingOwner = address(0);
     }
 
+    // ── Internal ──────────────────────────────────────────────
+
+    function _requireSelectable(address token) private view {
+        if (token != address(0) && !payoutTokenAllowed[token]) revert PayoutTokenNotAllowed();
+    }
+
+    function _markClaimed(bytes32 codeHash, address payout, uint256 owed) private {
+        uint256 cumulative = cumulativeAmount[codeHash];
+        claimed[codeHash] = cumulative;
+        totalClaimed += owed;
+        emit CommissionClaimed(codeHash, payout, owed, cumulative);
+    }
+
+    function _settleOwnClaim(bytes32 codeHash) private returns (uint256 owed) {
+        if (msg.sender != payoutAddress[codeHash]) revert WrongSender();
+        owed = cumulativeAmount[codeHash] - claimed[codeHash];
+        if (owed == 0) revert NothingToClaim();
+        if (owed < minClaimAmount) revert BelowMinimumClaim();
+        if (owed > usdc.balanceOf(address(this))) revert VaultUnderfunded();
+        _markClaimed(codeHash, msg.sender, owed);
+    }
+
+    function _settleEligible(string[] calldata codes, address token, uint256 minAmount)
+        private
+        returns (address[] memory payouts, uint256[] memory amounts, uint256 total)
+    {
+        uint256 len = codes.length;
+        if (len == 0) revert EmptyBatch();
+        if (len > MAX_BATCH_SIZE) revert BatchTooLarge();
+
+        payouts = new address[](len);
+        amounts = new uint256[](len);
+        uint256 count = 0;
+        for (uint256 i = 0; i < len; i++) {
+            bytes32 codeHash = keccak256(bytes(codes[i]));
+            address payout = payoutAddress[codeHash];
+            uint256 owed = cumulativeAmount[codeHash] - claimed[codeHash];
+            if (
+                payout == address(0) || pendingPayoutChange[codeHash].effectiveAt != 0
+                    || payoutToken(codeHash) != token || owed == 0 || owed < minAmount
+            ) {
+                continue;
+            }
+            _markClaimed(codeHash, payout, owed);
+            payouts[count] = payout;
+            amounts[count] = owed;
+            total += owed;
+            count++;
+        }
+        assembly ("memory-safe") {
+            mstore(payouts, count)
+            mstore(amounts, count)
+        }
+    }
+
+    function _payEligibleUsdc(string[] calldata codes, uint256 minAmount)
+        private
+        returns (uint256 paidCount, uint256 totalPaid)
+    {
+        address[] memory payouts;
+        uint256[] memory amounts;
+        (payouts, amounts, totalPaid) = _settleEligible(codes, address(0), minAmount);
+        paidCount = payouts.length;
+        for (uint256 i = 0; i < paidCount; i++) {
+            usdc.safeTransfer(payouts[i], amounts[i]);
+        }
+    }
+
+    // Swaps `amountIn` USDC into `token` through the swap executor and returns the amount of `token` now held for
+    // payout. xMETRO is not bought on a market: the vault buys METRO and stakes it. `minAmountOut` bounds the swap
+    // output, so for xMETRO it is denominated in METRO.
+    function _swapOwed(address token, uint256 amountIn, uint256 minAmountOut, uint256 deadline, bytes calldata swapData)
+        private
+        returns (uint256 amountOut)
+    {
+        address executor = swapExecutor;
+        if (executor == address(0)) revert NoSwapExecutor();
+        bool staked = token == xMetro;
+        IERC20 bought = IERC20(staked ? IXMetroStaking(token).METRO() : token);
+
+        uint256 balanceBefore = bought.balanceOf(address(this));
+        usdc.forceApprove(executor, amountIn);
+        ISwapExecutor(executor).swap(usdc, bought, amountIn, minAmountOut, deadline, swapData);
+        usdc.forceApprove(executor, 0);
+        amountOut = bought.balanceOf(address(this)) - balanceBefore;
+        if (amountOut < minAmountOut) revert SlippageExceeded();
+
+        if (staked) {
+            bought.forceApprove(token, amountOut);
+            amountOut = IXMetroStaking(token).stake(amountOut);
+        }
+    }
+
+    // Splits `amountOut` of `token` pro rata to the USDC each payout was owed; the rounding remainder goes to the
+    // largest.
+    function _payConverted(
+        address token,
+        address[] memory payouts,
+        uint256[] memory amounts,
+        uint256 totalIn,
+        uint256 amountOut
+    ) private {
+        uint256 largest = 0;
+        for (uint256 i = 1; i < amounts.length; i++) {
+            if (amounts[i] > amounts[largest]) largest = i;
+        }
+        uint256 distributed = 0;
+        for (uint256 i = 0; i < payouts.length; i++) {
+            if (i == largest) continue;
+            uint256 share = Math.mulDiv(amountOut, amounts[i], totalIn);
+            distributed += share;
+            IERC20(token).safeTransfer(payouts[i], share);
+        }
+        IERC20(token).safeTransfer(payouts[largest], amountOut - distributed);
+        emit CommissionsConverted(token, payouts.length, totalIn, amountOut);
+    }
 }
