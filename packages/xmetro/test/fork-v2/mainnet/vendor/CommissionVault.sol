@@ -500,7 +500,7 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
     /// @inheritdoc ICommissionVault
     function setPayoutTokenMinAmount(address token, uint256 newMinAmount) external onlyOwner {
         if (token == address(0)) revert ZeroPayoutToken();
-        if (newMinAmount > MAX_MIN_CLAIM_AMOUNT) revert ExceedsMaxMinClaim();
+        _requireValidMinimum(newMinAmount);
         emit PayoutTokenMinAmountUpdated(token, payoutTokenMinAmount[token], newMinAmount);
         payoutTokenMinAmount[token] = newMinAmount;
     }
@@ -515,7 +515,7 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
 
     /// @inheritdoc ICommissionVault
     function setMinClaimAmount(uint256 newMinClaimAmount) external onlyOwner {
-        if (!(newMinClaimAmount <= MAX_MIN_CLAIM_AMOUNT)) revert ExceedsMaxMinClaim();
+        _requireValidMinimum(newMinClaimAmount);
         emit MinClaimAmountUpdated(minClaimAmount, newMinClaimAmount);
         minClaimAmount = newMinClaimAmount;
     }
@@ -604,6 +604,10 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
 
     function _requireSelectable(address token) private view {
         if (token != address(0) && !payoutTokenAllowed[token]) revert PayoutTokenNotAllowed();
+    }
+
+    function _requireValidMinimum(uint256 amount) private pure {
+        if (amount > MAX_MIN_CLAIM_AMOUNT) revert ExceedsMaxMinClaim();
     }
 
     function _markClaimed(bytes32 codeHash, address payout, uint256 owed) private {
