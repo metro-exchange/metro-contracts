@@ -61,6 +61,7 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
     address public swapExecutor;
     address public xMetro;
     mapping(address => bool) public payoutTokenAllowed;
+    mapping(address => uint256) public payoutTokenMinAmount;
     mapping(bytes32 => address) public payoutTokenPreference;
     mapping(bytes32 => address) public payoutTokenOverride;
 
@@ -186,7 +187,7 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
     ) external onlyOperator nonReentrant whenNotPaused {
         if (token == address(0)) revert ZeroPayoutToken();
         (address[] memory payouts, uint256[] memory amounts, uint256 totalIn) =
-            _settleEligible(codes, token, minClaimAmount);
+            _settleEligible(codes, token, payoutTokenMinAmount[token]);
         if (totalIn == 0) {
             return;
         }
@@ -232,7 +233,7 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
     function claim(string calldata code) external whenNotPaused nonReentrant {
         bytes32 codeHash = keccak256(bytes(code));
         if (payoutToken(codeHash) != address(0)) revert PaidInToken();
-        usdc.safeTransfer(msg.sender, _settleOwnClaim(codeHash));
+        usdc.safeTransfer(msg.sender, _settleOwnClaim(codeHash, minClaimAmount));
     }
 
     /// @inheritdoc ICommissionVault
@@ -244,7 +245,7 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
         bytes32 codeHash = keccak256(bytes(code));
         address token = payoutToken(codeHash);
         if (token == address(0)) revert PaidInUsdc();
-        uint256 owed = _settleOwnClaim(codeHash);
+        uint256 owed = _settleOwnClaim(codeHash, payoutTokenMinAmount[token]);
 
         uint256 amountOut = _swapOwed(token, owed, minAmountOut, deadline, swapData);
         IERC20(token).safeTransfer(msg.sender, amountOut);
@@ -497,6 +498,14 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
     }
 
     /// @inheritdoc ICommissionVault
+    function setPayoutTokenMinAmount(address token, uint256 newMinAmount) external onlyOwner {
+        if (token == address(0)) revert ZeroPayoutToken();
+        if (newMinAmount > MAX_MIN_CLAIM_AMOUNT) revert ExceedsMaxMinClaim();
+        emit PayoutTokenMinAmountUpdated(token, payoutTokenMinAmount[token], newMinAmount);
+        payoutTokenMinAmount[token] = newMinAmount;
+    }
+
+    /// @inheritdoc ICommissionVault
     function ownerSetPayoutToken(string calldata code, address token) external onlyOwner {
         _requireSelectable(token);
         bytes32 codeHash = keccak256(bytes(code));
@@ -604,11 +613,11 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
         emit CommissionClaimed(codeHash, payout, owed, cumulative);
     }
 
-    function _settleOwnClaim(bytes32 codeHash) private returns (uint256 owed) {
+    function _settleOwnClaim(bytes32 codeHash, uint256 minAmount) private returns (uint256 owed) {
         if (msg.sender != payoutAddress[codeHash]) revert WrongSender();
         owed = cumulativeAmount[codeHash] - claimed[codeHash];
         if (owed == 0) revert NothingToClaim();
-        if (owed < minClaimAmount) revert BelowMinimumClaim();
+        if (owed < minAmount) revert BelowMinimumClaim();
         if (owed > usdc.balanceOf(address(this))) revert VaultUnderfunded();
         _markClaimed(codeHash, msg.sender, owed);
     }

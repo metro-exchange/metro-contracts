@@ -49,6 +49,8 @@ contract CommissionVaultPayoutTokenTest is Test {
         vault.setSwapExecutor(address(executor), xMetro);
         vault.setPayoutTokenAllowed(xMetro, true);
         vault.setPayoutTokenAllowed(other, true);
+        vault.setPayoutTokenMinAmount(xMetro, MIN_CLAIM);
+        vault.setPayoutTokenMinAmount(other, MIN_CLAIM);
 
         _settle(CODE_A, affiliate1, 100e6);
         _settle(CODE_B, affiliate2, 60e6);
@@ -140,6 +142,32 @@ contract CommissionVaultPayoutTokenTest is Test {
         emit ICommissionVault.PayoutTokenAllowed(xMetro, false);
         vault.setPayoutTokenAllowed(xMetro, false);
         assertFalse(vault.payoutTokenAllowed(xMetro));
+    }
+
+    function test_setPayoutTokenMinAmount_onlyOwner() public {
+        vm.prank(operator);
+        vm.expectRevert(ICommissionVault.NotOwner.selector);
+        vault.setPayoutTokenMinAmount(xMetro, 1e6);
+    }
+
+    function test_setPayoutTokenMinAmount_rejectsZeroToken() public {
+        vm.expectRevert(ICommissionVault.ZeroPayoutToken.selector);
+        vault.setPayoutTokenMinAmount(address(0), 1e6);
+    }
+
+    function test_setPayoutTokenMinAmount_rejectsAboveCap() public {
+        uint256 cap = vault.MAX_MIN_CLAIM_AMOUNT();
+        vm.expectRevert(ICommissionVault.ExceedsMaxMinClaim.selector);
+        vault.setPayoutTokenMinAmount(xMetro, cap + 1);
+    }
+
+    function test_setPayoutTokenMinAmount_setsAndEmits() public {
+        vm.expectEmit(true, false, false, true);
+        emit ICommissionVault.PayoutTokenMinAmountUpdated(xMetro, MIN_CLAIM, 25e6);
+        vault.setPayoutTokenMinAmount(xMetro, 25e6);
+        assertEq(vault.payoutTokenMinAmount(xMetro), 25e6);
+        assertEq(vault.payoutTokenMinAmount(other), MIN_CLAIM);
+        assertEq(vault.minClaimAmount(), MIN_CLAIM);
     }
 
     // ── Affiliate preference ────────────────────────────────
@@ -433,6 +461,33 @@ contract CommissionVaultPayoutTokenTest is Test {
         _assertVaultHoldsNoOutput();
     }
 
+    function test_convertEligible_lowerTokenMinimumPaysCodeBelowUsdcMinimum() public {
+        vault.setPayoutTokenMinAmount(xMetro, 25e6);
+        _optInAll(xMetro);
+        _convert(xMetro, _codes());
+
+        assertEq(vault.totalClaimed(), 190e6);
+        assertEq(xMetroToken.balanceOf(affiliate3), 30e18);
+    }
+
+    function test_convertEligible_higherTokenMinimumSkipsCodeAboveUsdcMinimum() public {
+        vault.setPayoutTokenMinAmount(other, 80e6);
+        _optInAll(other);
+        _convert(other, _codes());
+
+        assertEq(vault.totalClaimed(), 100e6);
+        assertEq(wbtc.balanceOf(affiliate2), 0);
+    }
+
+    function test_distributeEligible_ignoresTokenMinimum() public {
+        vault.setPayoutTokenMinAmount(xMetro, 25e6);
+        vm.prank(operator);
+        vault.distributeEligible(_codes());
+
+        assertEq(usdc.balanceOf(affiliate3), 0);
+        assertEq(vault.totalClaimed(), 160e6);
+    }
+
     // ── claimConverted ──────────────────────────────────────
 
     function test_claimConverted_xMetro() public {
@@ -480,6 +535,18 @@ contract CommissionVaultPayoutTokenTest is Test {
         _prefer(affiliate3, CODE_C, xMetro);
         vm.expectRevert(ICommissionVault.BelowMinimumClaim.selector);
         _claimConverted(affiliate3, CODE_C);
+    }
+
+    function test_claimConverted_usesTokenMinimum() public {
+        vault.setPayoutTokenMinAmount(xMetro, 25e6);
+        _prefer(affiliate3, CODE_C, xMetro);
+        _claimConverted(affiliate3, CODE_C);
+        assertEq(xMetroToken.balanceOf(affiliate3), 30e18);
+
+        vault.setPayoutTokenMinAmount(other, 80e6);
+        _prefer(affiliate2, CODE_B, other);
+        vm.expectRevert(ICommissionVault.BelowMinimumClaim.selector);
+        _claimConverted(affiliate2, CODE_B);
     }
 
     function test_claimConverted_slippage() public {
