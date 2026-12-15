@@ -13,10 +13,27 @@ contract MockToken is ERC20 {
     }
 }
 
+contract FeeToken is MockToken {
+    bool private immutable feeOnSender;
+
+    constructor(bool feeOnSender_) MockToken("FEE") {
+        feeOnSender = feeOnSender_;
+    }
+
+    function _update(address from, address to, uint256 amount) internal override {
+        if (from != address(0) && amount != 0) {
+            super._update(from, address(0), 1);
+            if (!feeOnSender) amount--;
+        }
+        super._update(from, to, amount);
+    }
+}
+
 contract FakeXMetro is ERC20 {
     address public immutable METRO;
     uint256 private metroPerShare = 1;
     bool private paused;
+    bool public shortStake;
 
     constructor(address metro_) ERC20("xMETRO", "xMETRO") {
         METRO = metro_;
@@ -30,9 +47,13 @@ contract FakeXMetro is ERC20 {
         paused = paused_;
     }
 
+    function setShortStake(bool value) external {
+        shortStake = value;
+    }
+
     function stake(uint256 amount) external returns (uint256 shares) {
         require(!paused, "xMETRO paused");
-        IERC20(METRO).transferFrom(msg.sender, address(this), amount);
+        IERC20(METRO).transferFrom(msg.sender, address(this), shortStake ? amount - 1 : amount);
         shares = amount / metroPerShare;
         _mint(msg.sender, shares);
     }
@@ -43,6 +64,7 @@ contract FakeXMetro is ERC20 {
 contract MockSwapExecutor is ISwapExecutor {
     uint256 public outPerIn = 1e12;
     bool private deliverShort;
+    bool private underspend;
     address private reenterTarget;
     bytes private reenterData;
 
@@ -52,6 +74,10 @@ contract MockSwapExecutor is ISwapExecutor {
 
     function setDeliverShort(bool value) external {
         deliverShort = value;
+    }
+
+    function setUnderspend(bool value) external {
+        underspend = value;
     }
 
     function setReenter(address target, bytes calldata data) external {
@@ -68,7 +94,7 @@ contract MockSwapExecutor is ISwapExecutor {
         bytes calldata
     ) external {
         require(deadline > block.timestamp, "Expired");
-        tokenIn.transferFrom(msg.sender, address(this), amountIn);
+        tokenIn.transferFrom(msg.sender, address(this), underspend ? amountIn - 1 : amountIn);
         uint256 amountOut = amountIn * outPerIn;
         if (deliverShort) amountOut = minAmountOut - 1;
         else require(amountOut >= minAmountOut, "Slippage");

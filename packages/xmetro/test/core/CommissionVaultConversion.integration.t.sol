@@ -7,6 +7,7 @@ import {SwapExecutor} from "@metro/swap/src/SwapExecutor.sol";
 import {SwapData} from "@metro/swap/test/SwapData.sol";
 import {MockUniswapV2Router} from "@metro/swap/test/mocks/MockUniswapV2Router.sol";
 import {xMETRO} from "../../src/xMETRO.sol";
+import {ICommissionVault} from "../fork-v2/mainnet/vendor/interfaces/ICommissionVault.sol";
 import {CommissionVault} from "../fork-v2/mainnet/vendor/CommissionVault.sol";
 import {CoreFlowToken} from "./XMetroCore.adapter.t.sol";
 
@@ -49,6 +50,8 @@ contract CommissionVaultConversionIntegrationTest is Test {
         vault.setSwapExecutor(address(executor), address(core));
         vault.setPayoutTokenAllowed(address(core), true);
         vault.setPayoutTokenAllowed(address(output), true);
+        vault.setPayoutTokenMinRate(address(core), 1e18);
+        vault.setPayoutTokenMinRate(address(output), 1e18);
 
         _settle(affiliate1, affiliate2, 100e6, 60e6);
         usdc.mint(address(vault), 160e6);
@@ -57,7 +60,7 @@ contract CommissionVaultConversionIntegrationTest is Test {
     function test_convertEligible_xMetro_paysXMetro() public {
         _optIn(address(core));
         vm.prank(operator);
-        vault.convertEligible(address(core), _codes(), 160e18, block.timestamp + 1, _route(address(metro)));
+        vault.convertEligible(_codes(), _quote(address(core), 160e6, 160e18), _route(address(metro)));
 
         assertEq(core.balanceOf(affiliate1), 100e18);
         assertEq(core.balanceOf(affiliate2), 60e18);
@@ -69,7 +72,7 @@ contract CommissionVaultConversionIntegrationTest is Test {
     function test_convertEligible_otherToken_paysToken() public {
         _optIn(address(output));
         vm.prank(operator);
-        vault.convertEligible(address(output), _codes(), 160e18, block.timestamp + 1, _route(address(output)));
+        vault.convertEligible(_codes(), _quote(address(output), 160e6, 160e18), _route(address(output)));
 
         assertEq(output.balanceOf(affiliate1), 100e18);
         assertEq(output.balanceOf(affiliate2), 60e18);
@@ -80,7 +83,7 @@ contract CommissionVaultConversionIntegrationTest is Test {
     function test_claimConverted_xMetro() public {
         _optIn(address(core));
         vm.prank(affiliate1);
-        vault.claimConverted("CODE_A", 100e18, block.timestamp + 1, _route(address(metro)));
+        vault.claimConverted("CODE_A", _quote(address(core), 100e6, 100e18), _route(address(metro)));
 
         assertEq(core.balanceOf(affiliate1), 100e18);
         assertEq(vault.totalClaimed(), 100e6);
@@ -96,7 +99,7 @@ contract CommissionVaultConversionIntegrationTest is Test {
         vault.claim("CODE_A");
 
         vm.prank(operator);
-        vault.convertEligible(address(core), _codes(), 100e18, block.timestamp + 1, _route(address(metro)));
+        vault.convertEligible(_codes(), _quote(address(core), 100e6, 100e18), _route(address(metro)));
         assertEq(core.balanceOf(affiliate1), 100e18);
         assertEq(core.balanceOf(affiliate2), 0);
 
@@ -110,7 +113,7 @@ contract CommissionVaultConversionIntegrationTest is Test {
         bytes memory route = _route(address(metro));
         vm.prank(operator);
         vm.expectRevert(SwapExecutor.SlippageExceeded.selector);
-        vault.convertEligible(address(core), _codes(), 160e18 + 1, block.timestamp + 1, route);
+        vault.convertEligible(_codes(), _quote(address(core), 160e6, 160e18 + 1), route);
         assertEq(vault.totalClaimed(), 0);
     }
 
@@ -119,7 +122,7 @@ contract CommissionVaultConversionIntegrationTest is Test {
         bytes memory route = _route(address(output));
         vm.prank(operator);
         vm.expectRevert(SwapExecutor.InvalidSwapRequest.selector);
-        vault.convertEligible(address(core), _codes(), 1, block.timestamp + 1, route);
+        vault.convertEligible(_codes(), _quote(address(core), 160e6, 1), route);
     }
 
     function test_vaultMustBeWhitelistedOnExecutor() public {
@@ -128,7 +131,7 @@ contract CommissionVaultConversionIntegrationTest is Test {
         bytes memory route = _route(address(metro));
         vm.prank(operator);
         vm.expectRevert(SwapExecutor.UnauthorizedCaller.selector);
-        vault.convertEligible(address(core), _codes(), 1, block.timestamp + 1, route);
+        vault.convertEligible(_codes(), _quote(address(core), 160e6, 1), route);
     }
 
     function test_replacedExecutorServesTheVault() public {
@@ -138,7 +141,7 @@ contract CommissionVaultConversionIntegrationTest is Test {
         vault.setSwapExecutor(address(replacement), address(core));
 
         vm.prank(operator);
-        vault.convertEligible(address(core), _codes(), 160e18, block.timestamp + 1, _route(address(metro)));
+        vault.convertEligible(_codes(), _quote(address(core), 160e6, 160e18), _route(address(metro)));
         assertEq(core.balanceOf(affiliate1), 100e18);
         assertEq(core.balanceOf(affiliate2), 60e18);
     }
@@ -166,6 +169,14 @@ contract CommissionVaultConversionIntegrationTest is Test {
         vault.setPayoutToken("CODE_A", token);
         vm.prank(affiliate2);
         vault.setPayoutToken("CODE_B", token);
+    }
+
+    function _quote(address token, uint256 usdcIn, uint256 minimum)
+        private
+        view
+        returns (ICommissionVault.ConversionQuote memory)
+    {
+        return ICommissionVault.ConversionQuote(token, usdcIn, minimum, block.timestamp + 1);
     }
 
     function _route(address tokenOut) private view returns (bytes memory) {

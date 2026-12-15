@@ -97,6 +97,9 @@ contract DeployMetroDistributor is Script {
     function _logOwnerBatch(Input memory i, MetroDistributorBase distributor) internal pure {
         console2.log("MetroDistributor version", i.version);
         console2.log("MetroDistributor", address(distributor));
+        if (i.commissionVault != address(0)) {
+            console2.log("Before linking, check that the commission vault is finalized and unpaused.");
+        }
         console2.log("Owner batch, in order:");
         if (i.owner != i.deployer) console2.log("- distributor.acceptOwnership()");
         console2.log("- CommissionVault(%s).setDistributor(%s)", i.commissionVault, address(distributor));
@@ -108,6 +111,13 @@ contract DeployMetroDistributor is Script {
         }
         if (i.swapExecutor != address(0)) {
             console2.log("- SwapExecutor(%s).setCaller(%s, true)", i.swapExecutor, address(distributor));
+        }
+        if (i.commissionVault != address(0) && i.swapExecutor != address(0)) {
+            console2.log("For xMETRO commission payouts only, follow packages/commission/README.md:");
+            console2.log("- SwapExecutor(%s).setCaller(%s, true)", i.swapExecutor, i.commissionVault);
+            console2.log("- CommissionVault.setSwapExecutor(%s, %s)", i.swapExecutor, i.xMetro);
+            console2.log("- CommissionVault.setPayoutTokenMinRate(%s, <minimum shares per USDC>)", i.xMetro);
+            console2.log("- CommissionVault.setPayoutTokenAllowed(%s, true)", i.xMetro);
         }
     }
 }

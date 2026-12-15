@@ -9,6 +9,14 @@ interface ICommissionVault {
         uint40 effectiveAt;
     }
 
+    /// @dev The USDC input is exact. For xMETRO the swap minimum is in METRO.
+    struct ConversionQuote {
+        address token;
+        uint256 usdcIn;
+        uint256 minAmountOut;
+        uint256 deadline;
+    }
+
     // ── Views ──────────────────────────────────────────────────
     function entitlements(bytes32 codeHash) external view returns (address payoutAddress, uint256 cumulativeAmount);
     function payoutAddress(bytes32 codeHash) external view returns (address);
@@ -22,6 +30,11 @@ interface ICommissionVault {
     function maxCodeDelta() external view returns (uint256);
     function maxBatchDelta() external view returns (uint256);
     function migrationFinalized() external view returns (bool);
+    function migrationSource() external view returns (ICommissionVault);
+    function migrationRevision() external view returns (uint256);
+    function paused() external view returns (bool);
+    function registeredCodeCount() external view returns (uint256);
+    function payoutTokenOverrideCount() external view returns (uint256);
     function settlementTimelock() external view returns (uint256);
     function payoutTimelock() external view returns (uint256);
     function requiredReserve() external view returns (uint256);
@@ -31,6 +44,8 @@ interface ICommissionVault {
     function xMetro() external view returns (address);
     function payoutTokenAllowed(address token) external view returns (bool);
     function payoutTokenMinAmount(address token) external view returns (uint256);
+    /// @notice Minimum payout token base units per whole USDC for operator and forced payouts.
+    function payoutTokenMinRate(address token) external view returns (uint256);
     function payoutTokenPreference(bytes32 codeHash) external view returns (address);
     function payoutTokenOverride(bytes32 codeHash) external view returns (address);
     function payoutToken(bytes32 codeHash) external view returns (address);
@@ -44,13 +59,8 @@ interface ICommissionVault {
     // ── Operator ───────────────────────────────────────────────
     function proposeSettlement(string[] calldata codes, uint256[] calldata cumulativeAmounts) external;
     function processIncoming() external;
-    function convertEligible(
-        address token,
-        string[] calldata codes,
-        uint256 minAmountOut,
-        uint256 deadline,
-        bytes calldata swapData
-    ) external;
+    /// @notice Pay eligible codes for the quoted token in a single exact-input swap.
+    function convertEligible(string[] calldata codes, ConversionQuote calldata quote, bytes calldata swapData) external;
 
     // ── Anyone (after timelock) ────────────────────────────────
     function activateSettlement() external;
@@ -64,8 +74,8 @@ interface ICommissionVault {
     // ── Affiliate: self-service payout change ──────────────────
     function changePayoutAddress(string calldata code, address newPayout) external;
     function setPayoutToken(string calldata code, address token) external;
-    function claimConverted(string calldata code, uint256 minAmountOut, uint256 deadline, bytes calldata swapData)
-        external;
+    /// @notice Convert the caller's full entitlement at the quoted input and token.
+    function claimConverted(string calldata code, ConversionQuote calldata quote, bytes calldata swapData) external;
 
     // ── Operator / Guardian / Owner ────────────────────────────
     function distributeEligible(string[] calldata codes) external;
@@ -86,11 +96,15 @@ interface ICommissionVault {
     function setSwapExecutor(address executor, address xMetro_) external;
     function setPayoutTokenAllowed(address token, bool allowed) external;
     function setPayoutTokenMinAmount(address token, uint256 newMinAmount) external;
+    /// @notice A zero rate disables batches and forced claims for the token.
+    function setPayoutTokenMinRate(address token, uint256 minRate) external;
     function ownerSetPayoutToken(string calldata code, address token) external;
     function setMinClaimAmount(uint256 newMinClaimAmount) external;
     function setMaxCodeDelta(uint256 newMaxCodeDelta) external;
     function setMaxBatchDelta(uint256 newMaxBatchDelta) external;
     function seedClaimed(bytes32[] calldata codeHashes, uint256[] calldata amounts, address[] calldata payouts) external;
+    /// @notice Import balances and payout choices from one paused, payout-aware predecessor.
+    function seedFromVault(ICommissionVault source, bytes32[] calldata codeHashes) external;
     function migrateBalance(address oldVault, uint256 amount) external;
     function finalizeMigration() external;
     function rescueToken(address token, address to, uint256 amount) external;
@@ -113,6 +127,8 @@ interface ICommissionVault {
     error NoPendingSettlement();
     error NoPendingChange();
     error MigrationAlreadyFinalized();
+    error InvalidMigrationSource();
+    error IncompleteMigration();
     error LengthMismatch();
     error CodeNotOnChain();
     error AlreadyRegistered();
@@ -149,6 +165,12 @@ interface ICommissionVault {
     error PaidInToken();
     error PaidInUsdc();
     error NoSwapExecutor();
+    error InvalidSwapExecutor();
+    error InvalidPayoutToken();
+    error QuoteMismatch();
+    error QuoteExpired();
+    error ConversionAccountingMismatch();
+    error PayoutRateNotSet();
     error SlippageExceeded();
 
     // ── Events ─────────────────────────────────────────────────
@@ -168,6 +190,9 @@ interface ICommissionVault {
     event MigrationFinalized();
     event PauseChanged(bool paused);
     event ClaimedSeeded(bytes32 indexed codeHash, address indexed payout, uint256 amount);
+    event CodeMigrated(
+        address indexed source, bytes32 indexed codeHash, address indexed payout, uint256 cumulative, uint256 paid
+    );
     event BalanceMigrated(address indexed oldVault, uint256 amount);
     event OwnershipTransferProposed(address indexed currentOwner, address indexed pendingOwner);
     event OwnershipTransferred(address indexed previousOwner, address indexed newOwner);
@@ -196,6 +221,7 @@ interface ICommissionVault {
     event SwapExecutorSet(address executor, address xMetro);
     event PayoutTokenAllowed(address indexed token, bool allowed);
     event PayoutTokenMinAmountUpdated(address indexed token, uint256 oldAmount, uint256 newAmount);
+    event PayoutTokenMinRateUpdated(address indexed token, uint256 oldRate, uint256 newRate);
     event PayoutTokenSet(bytes32 indexed codeHash, address token);
     event PayoutTokenOverridden(bytes32 indexed codeHash, address token);
     event CommissionsConverted(address indexed token, uint256 codeCount, uint256 usdcIn, uint256 amountDelivered);

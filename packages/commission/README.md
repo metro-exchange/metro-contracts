@@ -32,7 +32,7 @@ Out of scope:
 
 - OpenZeppelin contracts (`lib/openzeppelin-contracts`, v5.6.1) and forge-std (`lib/forge-std`, v1.16.2), pinned in `foundry.lock`.
 - The production revenue-distribution contract that `distributor` points at in production. `FakeDistributor` is only a stand-in for it here.
-- The off-chain operator/keeper tooling. Its behavior is described below under [Off-chain operation](#off-chain-operation) so the on-chain trust assumptions are clear, but the code is not part of this repository.
+- The production operator and keeper run outside this repository. [Off-chain operation](#off-chain-operation) describes their responsibilities and links to a local integration example.
 
 ## Build and test
 
@@ -47,7 +47,7 @@ forge build
 forge test
 ```
 
-Compiler: solc 0.8.26, optimizer on, 200 runs (see `foundry.toml`). The current suite is 305 tests across six files.
+Compiler: solc 0.8.26, optimizer on, 200 runs (see `foundry.toml`).
 
 ## CommissionVault
 
@@ -56,9 +56,9 @@ Compiler: solc 0.8.26, optimizer on, 200 runs (see `foundry.toml`). The current 
 | Role | Set at | Powers |
 |---|---|---|
 | **owner** | `msg.sender` at deploy | Admin config, unpause, owner-recovery of payout addresses (timelocked), `ownerRegisterCode` break-glass binding, migration functions, `rescueToken` (full balance, emergency withdrawal), two-step ownership transfer. Intended to be a multisig. |
-| **operator** | constructor | `proposeSettlement`, `processIncoming`, `distributeEligible`. A hot key run by the off-chain keeper. |
+| **operator** | constructor | `proposeSettlement`, `processIncoming`, `distributeEligible`, `convertEligible`. A hot key run by the off-chain keeper. |
 | **guardian** | constructor | `pause`, `cancelSettlement`, `cancelPayoutChange`, `distributeEligible`. A fast-reacting safety key. |
-| **affiliate** | on-chain, per code | `claim`, `registerCode`, `changePayoutAddress` for their own code. |
+| **affiliate** | on-chain, per code | `claim`, `claimConverted`, `registerCode`, `setPayoutToken` and `changePayoutAddress` for their own code. |
 | **anyone** | permissionless | `activateSettlement`, `activatePayoutChange` once the timelock has elapsed. |
 
 ### Design invariants
@@ -67,7 +67,7 @@ Compiler: solc 0.8.26, optimizer on, 200 runs (see `foundry.toml`). The current 
 - **Address and earnings are stored in separate maps and never clobber each other.** Settlement writes only the amount, never an address. Payout changes write only the address. This decouples who gets paid from how much is owed, so a payout-address change can never move or reset an entitlement.
 - **Binding is register-only; settlement never binds a payout.** A code's payout address is set only by its affiliate (`registerCode`), or, as a break-glass, by the owner (`ownerRegisterCode`). Settlement moves `cumulativeAmount` and nothing else, so it can never bind or redirect a payout. Self-service `registerCode` is refused for any code with a pending settlement (`SettlementPending`) or an already-settled balance (`CodeHasValue`); the two guards close the full proposed-and-activated window, so a public code cannot be squatted out from under its legitimate owner before it is bound. `ownerRegisterCode` is intentionally unguarded against those two conditions because settlement never touches the payout, so the owner can always recover an unbound code.
 - **Two independent timelocks.** `settlementTimelock` gates settlement activation; `payoutTimelock` gates owner-initiated payout-address recovery. They are deliberately separate clocks.
-- **Reserve accounting.** `requiredReserve() = totalOwed - totalClaimed` (floored at 0). `processIncoming` forwards only the surplus above this reserve to the distributor, so the vault always retains enough USDC to cover every outstanding claim. `rescueToken` is an owner-only (multisig) emergency withdrawal that can move the full balance of any token, USDC included and below the reserve — the owner is the trust root and this is the escape hatch of last resort.
+- **Reserve accounting.** `requiredReserve() = totalOwed + _pendingIncrease - totalClaimed` (floored at zero). This protects funding for proposed settlements as well as active claims. `processIncoming` forwards only the surplus to the distributor. The owner remains trusted. Its emergency `rescueToken` can move the entire balance, including reserved USDC.
 - **Self-service payout changes are instant and not timelocked.** A compromised affiliate key can already drain via `claim()`, so delaying a self-service `changePayoutAddress` (sent from the current payout address) buys nothing. The timelocked path (`ownerSetPayoutAddress`) exists only for owner recovery of a lost key, and reuses the same pending slot so the guardian can veto it.
 - **Batch bounds.** `MAX_BATCH_SIZE = 200` caps every batched call. `maxCodeDelta` and `maxBatchDelta` cap per-code and per-batch entitlement increases in a single settlement, limiting the blast radius of a bad settlement before the guardian can `cancelSettlement` within the timelock window.
 
@@ -75,24 +75,63 @@ Compiler: solc 0.8.26, optimizer on, 200 runs (see `foundry.toml`). The current 
 
 1. **Settle.** Operator calls `proposeSettlement(codes, cumulativeAmounts)`. After `settlementTimelock`, anyone calls `activateSettlement()` to apply it. The guardian can `cancelSettlement()` during the window.
 2. **Fund.** USDC arrives at the vault (via the forwarder, see below). Operator calls `processIncoming()` to forward the surplus above the reserve to the distributor.
-3. **Claim.** An affiliate calls `claim(code)` from their registered payout address, or the operator/guardian/owner calls `distributeEligible(codes)` to push everything already claimable (respecting `minClaimAmount`) to each code's own registered address.
+3. **USDC claims.** An affiliate calls `claim(code)` from their registered payout address, or the operator/guardian/owner calls `distributeEligible(codes)` to push eligible USDC balances (respecting `minClaimAmount`) to each code's own registered address.
 4. **Payout changes.** Affiliates self-serve via `changePayoutAddress`; owner recovery goes through `ownerSetPayoutAddress` (timelocked, guardian-vetoable, publicly activatable).
 
 ### Payout tokens
 
-Entitlements are always accounted in USDC. A code can be paid in another token instead: the vault swaps the owed USDC through the swap executor at payout time.
+The vault accounts in six-decimal USDC. For xMETRO it buys METRO through [SwapExecutor](../swap), stakes the METRO and transfers the resulting xMETRO shares to each registered wallet. Future staking rewards follow the wallet's own xMETRO settings. The affiliate must separately opt in to compound those rewards.
 
-- **Whitelist.** The owner calls `setPayoutTokenAllowed(token, allowed)`. xMETRO is the token at launch.
-- **Minimum.** Each payout token has its own minimum owed amount in USDC units, set by the owner with `setPayoutTokenMinAmount(token, amount)` and capped at `MAX_MIN_CLAIM_AMOUNT`. `convertEligible` and `claimConverted` use it instead of `minClaimAmount`, which applies to USDC payouts only. It is zero until set.
-- **Selection.** The affiliate calls `setPayoutToken(code, token)` from the payout address; the owner can force a token with `ownerSetPayoutToken(code, token)`, which wins over the affiliate's choice. `address(0)` means USDC. `payoutToken(codeHash)` returns the token in effect, and returns `address(0)` when the selected token is no longer whitelisted.
-- **Payout.** A code with a payout token cannot use `claim`, `distributeEligible` or `ownerDistribute` (the first reverts with `PaidInToken`, the other two skip it). The operator calls `convertEligible(token, codes, minAmountOut, deadline, swapData)` to pay a batch, or the affiliate calls `claimConverted(code, minAmountOut, deadline, swapData)`. A batch makes one swap and splits the output pro rata to the USDC each code was owed; the rounding remainder goes to the largest.
-- **xMETRO.** When the token equals `xMetro`, the vault swaps USDC to METRO, stakes it with `xMETRO.stake` and pays out the minted xMETRO. `minAmountOut` is then in METRO. For any other token the vault swaps to that token directly.
-- **Swap executor.** `setSwapExecutor(executor, xMetro)` (owner) sets both addresses. The executor is the `SwapExecutor` from `packages/swap`, whose owner must call `setCaller(vault, true)`. `swapData` uses that executor's format. Swap rules can change later by deploying a new executor and calling `setSwapExecutor` again; the vault is not redeployed.
-- **Price protection.** The only bound on the swap price is the caller's `minAmountOut`, which the vault also checks against its own balance gain. The operator is trusted to pass a fair value for batches.
+#### Owner setup
+
+1. On the executor, authorize the vault with `setCaller(vault, true)`. Authorizing the distributor alone only enables its own swaps.
+2. On the vault, call `setSwapExecutor(executor, xMetro)` before enabling xMETRO. Only allow trusted, fee-free ERC20s with stable balance accounting. Tokens other than the configured xMETRO are bought directly.
+3. Set `setPayoutTokenMinRate(token, rate)`. The rate is the minimum **final token base units per whole USDC**. For 18-decimal shares, `1e18` requires at least one xMETRO per USDC. Choose a market-appropriate value and update it as prices change. This is a fixed floor, independent of the operator's quote. Zero disables batches and forced self-claims for that token.
+4. Optionally set `setPayoutTokenMinAmount(token, amount)` in USDC base units (default zero, maximum 100 USDC). This threshold applies to both converted claim paths. `minClaimAmount` applies only to USDC.
+5. Call `setPayoutTokenAllowed(token, true)`. Check the executor, staking asset, rate, threshold and permissions before enabling codes.
+
+To replace the executor, authorize the vault on its replacement, call `setSwapExecutor(replacement, xMetro)` and revoke authorization on the retired executor. Pass `address(0)` as the executor to stop conversions. Keep the same staking address while enabled. To change it, first disable both affected tokens, then recheck routes and rates before re-enabling them.
+
+#### Code selection
+
+- The registered wallet calls `setPayoutToken(code, token)`. Zero selects USDC. A disabled preference falls back to USDC. Preferences cannot change during owner recovery.
+- For a negotiated rate, bind the code to its intended wallet and call `ownerSetPayoutToken(code, xMetro)` before crediting higher earnings. The override alone does not register a wallet. Commission rates are calculated off-chain.
+- An override takes precedence for the entire unpaid balance. When a forced token is disabled, payment waits. USDC claims revert and both USDC batch methods skip the code. Pay outstanding negotiated earnings before clearing the override with `ownerSetPayoutToken(code, address(0))`. This restores the saved preference.
+- Read `payoutToken(codeHash)` for the effective selection. Check `payoutTokenAllowed` separately before converting a nonzero selection.
+
+#### Conversion calls
+
+Use the [exported ABI](../xmetro/integration/abi/CommissionVault.json). The operator calls `convertEligible(codes, quote, swapData)`. A registered wallet can call `claimConverted(code, quote, swapData)` for its own full claim.
+
+| `ConversionQuote` field | Required value |
+|---|---|
+| `token` | Final payout token, including xMETRO for a staking payout |
+| `usdcIn` | Exact eligible USDC total in base units |
+| `minAmountOut` | Positive minimum in METRO for xMETRO payouts, or in the direct output token |
+| `deadline` | Future Unix timestamp in seconds |
+
+The executor defines the route encoding in `swapData`. The vault checks the USDC spent and the actual assets received, then clears approvals. One batch uses one swap. Each eligible code gets its proportional share, with rounding dust going to the largest. A zero payment, short transfer or breach of the per-code floor after staking and rounding reverts the entire conversion. A voluntary self-claim uses the wallet's own quote. A forced self-claim also enforces the owner's floor.
 
 ### Migration
 
-`seedClaimed`, `migrateBalance`, and `finalizeMigration` (all owner-only) exist to import state from a prior vault. They are usable only while `migrationFinalized == false`, which is set at deploy from `_isMigrationTarget`. `processIncoming` is blocked until migration is finalized. Seeded codes are net-zero (`cumulative == claimed`) so the reserve stays correct, and `seedClaimed` restores each migrated code's payout address alongside its claimed baseline.
+Deploy the target with `IS_MIGRATION_TARGET=true` and the same USDC. While importing, public registration, claims, payout changes, settlement and surplus forwarding are disabled. Recreate global settings on the target, including roles, limits, timelocks, distributor, executor authorization, staking address, token permissions, rates and thresholds. Stop the old keeper and incoming routing. Resolve pending settlements and payout recoveries before the snapshot.
+
+#### From the audited USDC-only vault
+
+1. Bind any unbound earnings to verified wallets, fund the old vault, and pay every outstanding code. `ownerDistribute` can pay amounts below the USDC minimum. Verify `totalOwed == totalClaimed`, `pendingActivationTime == 0` and `requiredReserve() == 0`. Have the guardian pause the source and verify again.
+2. For each positive fully paid baseline use `seedClaimed(hashes, amounts, payouts)`. This sets both cumulative and claimed to the supplied amount. Use `ownerRegisterCode` for zero-earning registrations.
+3. Independently reconcile every binding and both totals with the frozen source. This legacy path relies on the owner for completeness. Never seed unpaid amounts as claimed.
+
+#### From this version to a future vault
+
+1. Have the guardian pause the finalized source. Read the union of code hashes from `CodeRegistered`, `EntitlementUpdated`, `ClaimedSeeded`, `PayoutTokenOverridden` and `CodeMigrated` over its full history. Deduplicate and discard only keys whose payout, cumulative amount and override are all zero.
+2. Call `seedFromVault(source, hashes)` on the target in pages. Start with 50 codes, simulate each page and split it as needed for gas. The call copies each binding, cumulative amount, claimed amount, raw preference and override, including disabled choices, unpaid balances and pre-registration overrides.
+3. The first page pins one source and its revision. Do not mix in legacy seeding or manual per-code edits. If the source is unpaused or its owner changes payout state while paused, restart with a fresh target. Compare `totalOwed`, `totalClaimed`, `registeredCodeCount` and `payoutTokenOverrideCount` before moving funds.
+4. Use the paused source owner's `rescueToken(usdc, target, amount)` to send the reserve and fund any shortfall. `migrateBalance` uses `transferFrom` and only works with a prior allowance. This vault has no general approval method. Verify `requiredTopUp() == 0`. Finalization checks the source, totals, counts and funding.
+
+#### Finish either migration
+
+Call `finalizeMigration()` once, then verify the target is unpaused. Set the distributor's `setCommissionVault(target)` and verify its split. Repoint only forwarders that paid the old vault directly. Revoke the old executor caller permission, leave the old vault paused, reconcile residual USDC and switch the keeper, indexer and UI to the new address. Verify a new settlement pays only the increment.
 
 ## RateLimitedForwarder
 
@@ -118,11 +157,15 @@ The vault is driven by an off-chain keeper (an hourly cron in the Metro app) usi
 3. `proposeSettlement(...)` with fresh cumulative totals computed off-chain from affiliate earnings (skipped if step 1 failed, since a proposal likely still exists).
 4. `processIncoming()` to forward surplus USDC to the distributor.
 
-Each step is individually recoverable; a failed step does not abort the others, and the run reports which steps failed. The operator key can only ever move entitlements forward within `maxCodeDelta`/`maxBatchDelta` and after a timelock, and can only forward surplus above the reserve. It cannot redirect claims or drain the reserve.
+The USDC distribution job calls `distributeEligible`. Converted payouts need a separate keeper call. The [xMETRO keeper example](../xmetro/integration/examples/README.md#prepare-xmetro-commission-payouts) prepares and simulates a page. Integrate these steps before enabling automatic payouts.
+
+1. Deduplicate codes and read balances, selections, pending recoveries and thresholds at one block. Group eligible codes by enabled token. Skip unbound codes, the vault itself, pending recoveries, zero claims and claims below the token minimum.
+2. Start with 50 codes per page. Quote the exact USDC sum with a fresh price, route and expiry. Simulate the full call. `MAX_BATCH_SIZE` limits the entry count. Gas varies by recipient. Split costly pages and quote each separately.
+3. Submit `convertEligible` and reconcile `CommissionClaimed` (USDC per code) and `CommissionsConverted` (aggregate final output). An empty eligible set is a no-op. Refresh state and requote on a changed input, expired quote or insufficient output.
 
 ## Deployment
 
-All deploy scripts live in `script/`. Run them from the repo root after `source .env`. Prefer `--account <keystore>` or `--ledger` over `--private-key`.
+All deploy scripts live in `script/`. Run them from `packages/commission` after `source .env`. Prefer `--account <keystore>` or `--ledger` over `--private-key`.
 
 | Script | Deploys |
 |---|---|

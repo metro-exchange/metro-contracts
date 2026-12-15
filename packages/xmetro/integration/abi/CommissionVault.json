@@ -164,14 +164,31 @@
         "internalType": "string"
       },
       {
-        "name": "minAmountOut",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
-        "name": "deadline",
-        "type": "uint256",
-        "internalType": "uint256"
+        "name": "quote",
+        "type": "tuple",
+        "internalType": "struct ICommissionVault.ConversionQuote",
+        "components": [
+          {
+            "name": "token",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "usdcIn",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "minAmountOut",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "deadline",
+            "type": "uint256",
+            "internalType": "uint256"
+          }
+        ]
       },
       {
         "name": "swapData",
@@ -206,24 +223,36 @@
     "name": "convertEligible",
     "inputs": [
       {
-        "name": "token",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
         "name": "codes",
         "type": "string[]",
         "internalType": "string[]"
       },
       {
-        "name": "minAmountOut",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
-        "name": "deadline",
-        "type": "uint256",
-        "internalType": "uint256"
+        "name": "quote",
+        "type": "tuple",
+        "internalType": "struct ICommissionVault.ConversionQuote",
+        "components": [
+          {
+            "name": "token",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "usdcIn",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "minAmountOut",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "deadline",
+            "type": "uint256",
+            "internalType": "uint256"
+          }
+        ]
       },
       {
         "name": "swapData",
@@ -424,6 +453,32 @@
         "name": "",
         "type": "bool",
         "internalType": "bool"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "migrationRevision",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "migrationSource",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "contract ICommissionVault"
       }
     ],
     "stateMutability": "view"
@@ -645,6 +700,25 @@
   },
   {
     "type": "function",
+    "name": "payoutTokenMinRate",
+    "inputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "payoutTokenOverride",
     "inputs": [
       {
@@ -658,6 +732,19 @@
         "name": "",
         "type": "address",
         "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "payoutTokenOverrideCount",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
       }
     ],
     "stateMutability": "view"
@@ -789,6 +876,19 @@
   },
   {
     "type": "function",
+    "name": "registeredCodeCount",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "requiredReserve",
     "inputs": [],
     "outputs": [
@@ -854,6 +954,24 @@
         "name": "payouts",
         "type": "address[]",
         "internalType": "address[]"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "seedFromVault",
+    "inputs": [
+      {
+        "name": "source",
+        "type": "address",
+        "internalType": "contract ICommissionVault"
+      },
+      {
+        "name": "codeHashes",
+        "type": "bytes32[]",
+        "internalType": "bytes32[]"
       }
     ],
     "outputs": [],
@@ -984,6 +1102,24 @@
       },
       {
         "name": "newMinAmount",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "setPayoutTokenMinRate",
+    "inputs": [
+      {
+        "name": "token",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "minRate",
         "type": "uint256",
         "internalType": "uint256"
       }
@@ -1144,6 +1280,43 @@
       },
       {
         "name": "amount",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "CodeMigrated",
+    "inputs": [
+      {
+        "name": "source",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "codeHash",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "payout",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "cumulative",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "paid",
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
@@ -1643,6 +1816,31 @@
   },
   {
     "type": "event",
+    "name": "PayoutTokenMinRateUpdated",
+    "inputs": [
+      {
+        "name": "token",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "oldRate",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "newRate",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "PayoutTokenOverridden",
     "inputs": [
       {
@@ -1825,6 +2023,11 @@
   },
   {
     "type": "error",
+    "name": "ConversionAccountingMismatch",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "DuplicateCodeInBatch",
     "inputs": []
   },
@@ -1846,6 +2049,26 @@
   {
     "type": "error",
     "name": "ExceedsMaxMinClaim",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "IncompleteMigration",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "InvalidMigrationSource",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "InvalidPayoutToken",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "InvalidSwapExecutor",
     "inputs": []
   },
   {
@@ -1925,6 +2148,11 @@
   },
   {
     "type": "error",
+    "name": "PayoutRateNotSet",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "PayoutTimelockTooShort",
     "inputs": []
   },
@@ -1936,6 +2164,16 @@
   {
     "type": "error",
     "name": "PendingSettlementExists",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "QuoteExpired",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "QuoteMismatch",
     "inputs": []
   },
   {

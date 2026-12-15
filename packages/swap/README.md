@@ -18,6 +18,8 @@ Owner functions (`Ownable2Step`):
 
 `swapData = abi.encode(bytes32 keccak256("XMETRO_SWAP_V2"), uint8 dexType, uint256 maxIn, bytes routeData)`, the same envelope `XMetroDeFiAdapter` accepts. The executor ignores `maxIn`; the field stays so the Adapter's encoder produces valid swap data.
 
+The [commission vault](../commission/README.md#conversion-calls) binds its own quote to the exact USDC input and final payout token. For xMETRO commissions the executor buys METRO. The vault stakes it and verifies each payout in xMETRO shares.
+
 | `dexType` | `routeData` | Checks |
 | --- | --- | --- |
 | `0` | `abi.encode(address[] path)` | at least two hops, starts with `tokenIn`, ends with `tokenOut` |

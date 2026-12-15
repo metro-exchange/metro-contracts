@@ -51,8 +51,10 @@ jobs:
             test/adapter/XMetroDeFiAdapter.uups.t.sol \
             test/adapter/XMetroDeFiAdapterV2.sol \
             test/core/XMetroSystem.integration.t.sol \
+            test/core/CommissionVaultConversion.integration.t.sol \
             test/fork-v2/mainnet/AdapterLifecycle.t.sol \
             test/fork-v2/mainnet/CommissionNetPaths.t.sol \
+            test/fork-v2/mainnet/CommissionPayout.t.sol \
             test/fork-v2/mainnet/CrossSourcePaths.t.sol \
             test/fork-v2/mainnet/OneInchSwap.t.sol \
             test/fork-v2/mainnet/SwapRoutes.t.sol \
@@ -186,6 +188,14 @@ jobs:
 
       - name: Build
         run: forge build --sizes
+
+      - name: Check CommissionVault test sources and ABI
+        run: |
+          for source in CommissionVault.sol interfaces/ICommissionVault.sol interfaces/IXMetroStaking.sol; do
+            cmp "contracts/$source" "../xmetro/test/fork-v2/mainnet/vendor/$source"
+          done
+          diff <(forge inspect CommissionVault abi --json | jq -S .) \
+            <(jq -S . ../xmetro/integration/abi/CommissionVault.json)
 
       - name: Run tests
         run: forge test -vv
