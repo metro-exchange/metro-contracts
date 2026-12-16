@@ -116,7 +116,6 @@ contract DeployMetroDistributor is Script {
             console2.log("For xMETRO commission payouts only, follow packages/commission/README.md:");
             console2.log("- SwapExecutor(%s).setCaller(%s, true)", i.swapExecutor, i.commissionVault);
             console2.log("- CommissionVault.setSwapExecutor(%s, %s)", i.swapExecutor, i.xMetro);
-            console2.log("- CommissionVault.setPayoutTokenMinRate(%s, <minimum shares per USDC>)", i.xMetro);
             console2.log("- CommissionVault.setPayoutTokenAllowed(%s, true)", i.xMetro);
         }
     }

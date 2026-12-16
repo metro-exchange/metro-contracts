@@ -51,8 +51,6 @@ contract CommissionVaultPayoutTokenTest is Test {
         vault.setPayoutTokenAllowed(other, true);
         vault.setPayoutTokenMinAmount(xMetro, MIN_CLAIM);
         vault.setPayoutTokenMinAmount(other, MIN_CLAIM);
-        vault.setPayoutTokenMinRate(xMetro, 1e18);
-        vault.setPayoutTokenMinRate(other, 3e6);
 
         _settle(CODE_A, affiliate1, 100e6);
         _settle(CODE_B, affiliate2, 60e6);
@@ -258,7 +256,6 @@ contract CommissionVaultPayoutTokenTest is Test {
         vault.ownerSetPayoutToken(CODE_A, xMetro);
         _prefer(affiliate2, CODE_B, xMetro);
         xMetroToken.setMetroPerShare(sharePrice);
-        vault.setPayoutTokenMinRate(xMetro, 1e11);
         _convert(xMetro, _codes(), a + b);
 
         uint256 shares = (a + b) * 1e12 / sharePrice;
@@ -443,7 +440,6 @@ contract CommissionVaultPayoutTokenTest is Test {
         FeeToken taxed = new FeeToken(true);
         taxed.mint(address(vault), 10);
         vault.setPayoutTokenAllowed(address(taxed), true);
-        vault.setPayoutTokenMinRate(address(taxed), 1e18);
         _prefer(affiliate1, CODE_A, address(taxed));
         vm.expectRevert(ICommissionVault.ConversionAccountingMismatch.selector);
         _convert(address(taxed), _codes(), 100e6);
@@ -452,22 +448,23 @@ contract CommissionVaultPayoutTokenTest is Test {
         assertEq(vault.totalClaimed(), 0);
     }
 
-    function test_convertEligible_appliesRateAfterRoundingEachShare() public {
-        // The aggregate output is three units per USDC, but rounding leaves the first code with just one unit.
+    function test_convertEligible_smallPositiveSharesSettleAfterRounding() public {
+        // Six shares split 1:3. The largest code gets the remainder.
         _settle("small", affiliate1, 0.5e6);
         _settle("large", affiliate2, 1.5e6);
         _prefer(affiliate1, "small", xMetro);
         _prefer(affiliate2, "large", xMetro);
         vault.setPayoutTokenMinAmount(xMetro, 0);
-        vault.setPayoutTokenMinRate(xMetro, 3);
         executor.setOutPerIn(3);
         xMetroToken.setMetroPerShare(1e6);
         string[] memory codes = new string[](2);
         codes[0] = "small";
         codes[1] = "large";
-        vm.expectRevert(ICommissionVault.SlippageExceeded.selector);
         _convert(xMetro, codes, 2e6);
-        assertEq(vault.totalClaimed(), 0);
+        assertEq(xMetroToken.balanceOf(affiliate1), 1);
+        assertEq(xMetroToken.balanceOf(affiliate2), 5);
+        assertEq(vault.totalClaimed(), 2e6);
+        assertEq(vault.requiredReserve(), 190e6);
         _assertVaultHoldsNoOutput();
     }
 
@@ -500,7 +497,6 @@ contract CommissionVaultPayoutTokenTest is Test {
     function test_convertEligible_xMetro_splitsSharesWithRemainderToLargest() public {
         _optInAll(xMetro);
         xMetroToken.setMetroPerShare(3);
-        vault.setPayoutTokenMinRate(xMetro, 3e17);
         _convert(xMetro, _codes(), 160e6);
 
         uint256 shares = uint256(160e18) / 3;
@@ -519,7 +515,6 @@ contract CommissionVaultPayoutTokenTest is Test {
         string[] memory codes = _codes();
         codes[2] = "TINY";
         xMetroToken.setMetroPerShare(2e12);
-        vault.setPayoutTokenMinRate(xMetro, 1);
         vm.expectRevert(ICommissionVault.ZeroAmount.selector);
         _convert(xMetro, codes, 160e6 + 1);
         assertEq(vault.totalClaimed(), 0);
@@ -565,56 +560,49 @@ contract CommissionVaultPayoutTokenTest is Test {
         assertEq(vault.getClaimable(CODE_A), 100e6);
     }
 
-    function test_convertEligible_operatorCannotSetPriceAlone() public {
-        _optInAll(xMetro);
-        executor.setOutPerIn(1);
-        vm.expectRevert(ICommissionVault.SlippageExceeded.selector);
-        _convert(xMetro, _codes(), 160e6);
-        assertEq(vault.totalClaimed(), 0);
-        assertEq(usdc.balanceOf(address(vault)), 190e6);
-    }
-
-    function test_claimConverted_forcedPayoutHasMinimumRate() public {
-        vault.ownerSetPayoutToken(CODE_A, xMetro);
-        executor.setOutPerIn(1);
-        vm.expectRevert(ICommissionVault.SlippageExceeded.selector);
-        _claimConverted(affiliate1, CODE_A, xMetro, 100e6);
-        assertEq(vault.getClaimable(CODE_A), 100e6);
-    }
-
-    function test_convertEligible_minRateChecksActualShares() public {
-        _optInAll(xMetro);
+    function test_convertEligible_mixedPayoutsUseQuotedMetroMinimum() public {
+        _prefer(affiliate1, CODE_A, xMetro);
+        vault.ownerSetPayoutToken(CODE_B, xMetro);
+        executor.setOutPerIn(5e11);
         xMetroToken.setMetroPerShare(2);
-        vm.expectRevert(ICommissionVault.SlippageExceeded.selector);
-        _convert(xMetro, _codes(), 160e6);
-        assertEq(vault.totalClaimed(), 0);
+
+        vm.prank(operator);
+        vault.convertEligible(_codes(), _quote(xMetro, 160e6, 80e18), "route");
+
+        assertEq(xMetroToken.balanceOf(affiliate1), 25e18);
+        assertEq(xMetroToken.balanceOf(affiliate2), 15e18);
+        assertEq(vault.totalClaimed(), 160e6);
+        assertEq(vault.requiredReserve(), 30e6);
         _assertVaultHoldsNoOutput();
     }
 
-    function test_setPayoutTokenMinRate_onlyOwner() public {
-        vm.prank(operator);
-        vm.expectRevert(ICommissionVault.NotOwner.selector);
-        vault.setPayoutTokenMinRate(xMetro, 1);
-        vm.expectRevert(ICommissionVault.ZeroPayoutToken.selector);
-        vault.setPayoutTokenMinRate(address(0), 1);
-        vm.expectEmit(true, false, false, true);
-        emit ICommissionVault.PayoutTokenMinRateUpdated(xMetro, 1e18, 9e17);
-        vault.setPayoutTokenMinRate(xMetro, 9e17);
-        assertEq(vault.payoutTokenMinRate(xMetro), 9e17);
-        assertEq(vault.payoutTokenMinRate(other), 3e6);
+    function test_claimConverted_forcedPayoutEnforcesWalletQuote() public {
+        vault.ownerSetPayoutToken(CODE_A, xMetro);
+        executor.setOutPerIn(5e11);
+        ICommissionVault.ConversionQuote memory quote = _quote(xMetro, 100e6, 50e18);
+
+        executor.setDeliverShort(true);
+        vm.prank(affiliate1);
+        vm.expectRevert(ICommissionVault.SlippageExceeded.selector);
+        vault.claimConverted(CODE_A, quote, "route");
+        assertEq(vault.getClaimable(CODE_A), 100e6);
+        assertEq(usdc.balanceOf(address(vault)), 190e6);
+
+        executor.setDeliverShort(false);
+        vm.prank(affiliate1);
+        vault.claimConverted(CODE_A, quote, "route");
+        assertEq(xMetroToken.balanceOf(affiliate1), 50e18);
+        assertEq(vault.getClaimable(CODE_A), 0);
+        _assertVaultHoldsNoOutput();
     }
 
-    function test_unsetRateStopsAutomatedAndForcedPayoutsOnly() public {
+    function test_convertEligible_requiresNonzeroMinimum() public {
         _optInAll(xMetro);
-        vault.setPayoutTokenMinRate(xMetro, 0);
-        vault.ownerSetPayoutToken(CODE_A, xMetro);
-        vm.expectRevert(ICommissionVault.PayoutRateNotSet.selector);
-        _convert(xMetro, _codes(), 160e6);
-        vm.expectRevert(ICommissionVault.PayoutRateNotSet.selector);
-        _claimConverted(affiliate1, CODE_A, xMetro, 100e6);
-        _claimConverted(affiliate2, CODE_B, xMetro, 60e6);
-        assertEq(vault.getClaimable(CODE_A), 100e6);
-        assertEq(xMetroToken.balanceOf(affiliate2), 60e18);
+        vm.prank(operator);
+        vm.expectRevert(ICommissionVault.ZeroAmount.selector);
+        vault.convertEligible(_codes(), _quote(xMetro, 160e6, 0), "route");
+        assertEq(vault.totalClaimed(), 0);
+        assertEq(usdc.balanceOf(address(vault)), 190e6);
     }
 
     function test_claimConverted_requiresNonzeroMinimum() public {

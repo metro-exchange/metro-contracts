@@ -75,7 +75,6 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
     address public xMetro;
     mapping(address => bool) public payoutTokenAllowed;
     mapping(address => uint256) public payoutTokenMinAmount;
-    mapping(address => uint256) public payoutTokenMinRate;
     mapping(bytes32 => address) public payoutTokenPreference;
     mapping(bytes32 => address) public payoutTokenOverride;
 
@@ -211,7 +210,7 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
         PayoutBatch memory batch = _settleEligible(codes, quote.token, payoutTokenMinAmount[quote.token]);
         if (batch.count == 0) return;
 
-        _convertAndPay(batch, quote, swapData, _requiredRate(quote.token));
+        _convertAndPay(batch, quote, swapData);
     }
 
     // ── Public functions ──────────────────────────────────────
@@ -267,11 +266,10 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
         _requireSelectable(token);
         uint256 owed = _settleOwnClaim(codeHash, token);
 
-        uint256 minRate = payoutTokenOverride[codeHash] != address(0) ? _requiredRate(token) : 0;
         PayoutBatch memory batch = PayoutBatch(new address[](1), new uint256[](1), 1, owed);
         batch.payouts[0] = msg.sender;
         batch.amounts[0] = owed;
-        _convertAndPay(batch, quote, swapData, minRate);
+        _convertAndPay(batch, quote, swapData);
     }
 
     /// @inheritdoc ICommissionVault
@@ -547,13 +545,6 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
     }
 
     /// @inheritdoc ICommissionVault
-    function setPayoutTokenMinRate(address token, uint256 minRate) external onlyOwner {
-        if (token == address(0)) revert ZeroPayoutToken();
-        emit PayoutTokenMinRateUpdated(token, payoutTokenMinRate[token], minRate);
-        payoutTokenMinRate[token] = minRate;
-    }
-
-    /// @inheritdoc ICommissionVault
     function ownerSetPayoutToken(string calldata code, address token) external onlyOwner {
         _beforeOwnerPayoutEdit();
         _requireSelectable(token);
@@ -739,11 +730,6 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
         if (amount > MAX_MIN_CLAIM_AMOUNT) revert ExceedsMaxMinClaim();
     }
 
-    function _requiredRate(address token) private view returns (uint256 rate) {
-        rate = payoutTokenMinRate[token];
-        if (rate == 0) revert PayoutRateNotSet();
-    }
-
     function _settleClaim(bytes32 codeHash, address payout, uint256 owed, address token) private {
         uint256 cumulative = cumulativeAmount[codeHash];
         claimed[codeHash] = cumulative;
@@ -840,12 +826,7 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
         if (shares != minted || metro.balanceOf(address(this)) != metroBefore) revert ConversionAccountingMismatch();
     }
 
-    function _convertAndPay(
-        PayoutBatch memory batch,
-        ConversionQuote calldata quote,
-        bytes calldata swapData,
-        uint256 minRate
-    ) private {
+    function _convertAndPay(PayoutBatch memory batch, ConversionQuote calldata quote, bytes calldata swapData) private {
         address token = quote.token;
         uint256 heldBefore = IERC20(token).balanceOf(address(this));
         uint256 amountOut = _swapOwed(quote, batch.totalIn, swapData);
@@ -860,17 +841,15 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
             if (i == largest) continue;
             uint256 share = Math.mulDiv(amountOut, batch.amounts[i], batch.totalIn);
             distributed += share;
-            _sendConverted(token, batch.payouts[i], share, batch.amounts[i], minRate);
+            _sendConverted(token, batch.payouts[i], share);
         }
-        _sendConverted(token, batch.payouts[largest], amountOut - distributed, batch.amounts[largest], minRate);
+        _sendConverted(token, batch.payouts[largest], amountOut - distributed);
         if (IERC20(token).balanceOf(address(this)) != heldBefore) revert ConversionAccountingMismatch();
         emit CommissionsConverted(token, batch.count, batch.totalIn, amountOut);
     }
 
-    function _sendConverted(address token, address payout, uint256 amount, uint256 usdcIn, uint256 minRate) private {
+    function _sendConverted(address token, address payout, uint256 amount) private {
         if (amount == 0) revert ZeroAmount();
-        // Check the final rate per code, including stake conversion and share rounding.
-        if (minRate != 0 && Math.mulDiv(amount, 1e6, usdcIn) < minRate) revert SlippageExceeded();
         uint256 beforeBalance = IERC20(token).balanceOf(payout);
         IERC20(token).safeTransfer(payout, amount);
         if (IERC20(token).balanceOf(payout) != beforeBalance + amount) revert ConversionAccountingMismatch();

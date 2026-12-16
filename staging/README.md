@@ -83,7 +83,7 @@ All deploy parameters are in [`staging.env`](staging.env); fixture addresses com
 
 ### What a system deploy does
 
-The staging vault uses the shared SwapExecutor to buy METRO and stake it for xMETRO commission payouts. The script authorizes the vault, configures the staking token and rate, enables xMETRO, then verifies each setting. `COMMISSION_XMETRO_MIN_RATE` starts at 0.9 xMETRO per TestUSDC for the 1:1 test pool. Use a market-specific rate for production. The staging distributor's commission split defaults to zero. Fund the vault with TestUSDC or enable top-ups before [testing payouts](../packages/commission/README.md#payout-tokens).
+The staging vault uses the shared SwapExecutor to buy METRO and stake it for xMETRO commission payouts. The script authorizes the vault, configures the staking token, enables xMETRO and verifies each setting. The staging distributor's commission split defaults to zero. Fund the vault with TestUSDC or enable top-ups before [testing payouts](../packages/commission/README.md#payout-tokens).
 
 1. Copies `packages/xmetro` and `packages/commission` to a temp folder and applies `timers.patch`.
 2. Runs the production scripts: `packages/xmetro/script/Deploy.s.sol`, `packages/commission/script/Deploy.s.sol`, then `packages/xmetro/script/DeploySwapExecutor.s.sol` and `packages/xmetro/script/DeployMetroDistributor.s.sol` (V1).

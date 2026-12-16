@@ -700,25 +700,6 @@
   },
   {
     "type": "function",
-    "name": "payoutTokenMinRate",
-    "inputs": [
-      {
-        "name": "",
-        "type": "address",
-        "internalType": "address"
-      }
-    ],
-    "outputs": [
-      {
-        "name": "",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
     "name": "payoutTokenOverride",
     "inputs": [
       {
@@ -1102,24 +1083,6 @@
       },
       {
         "name": "newMinAmount",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "outputs": [],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
-    "name": "setPayoutTokenMinRate",
-    "inputs": [
-      {
-        "name": "token",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "minRate",
         "type": "uint256",
         "internalType": "uint256"
       }
@@ -1816,31 +1779,6 @@
   },
   {
     "type": "event",
-    "name": "PayoutTokenMinRateUpdated",
-    "inputs": [
-      {
-        "name": "token",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
-      },
-      {
-        "name": "oldRate",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      },
-      {
-        "name": "newRate",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
     "name": "PayoutTokenOverridden",
     "inputs": [
       {
@@ -2144,11 +2082,6 @@
   {
     "type": "error",
     "name": "Paused",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "PayoutRateNotSet",
     "inputs": []
   },
   {

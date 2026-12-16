@@ -50,8 +50,6 @@ contract CommissionVaultConversionIntegrationTest is Test {
         vault.setSwapExecutor(address(executor), address(core));
         vault.setPayoutTokenAllowed(address(core), true);
         vault.setPayoutTokenAllowed(address(output), true);
-        vault.setPayoutTokenMinRate(address(core), 1e18);
-        vault.setPayoutTokenMinRate(address(output), 1e18);
 
         _settle(affiliate1, affiliate2, 100e6, 60e6);
         usdc.mint(address(vault), 160e6);

@@ -60,13 +60,13 @@ export async function prepareXMetroCommissions(signer, config, candidates, getQu
   const core = new ethers.Contract(token, coreAbi.filter(entry => entry.name === 'METRO'), signer);
   const blockTag = await signer.provider.getBlockNumber();
   const at = { blockTag };
-  const [staking, tokenIn, tokenOut, receiver, allowed, minimum, rate, limit] = await Promise.all([
+  const [staking, tokenIn, tokenOut, receiver, allowed, minimum, limit] = await Promise.all([
     vault.xMetro(at), vault.usdc(at), core.METRO(at), vault.swapExecutor(at), vault.payoutTokenAllowed(token, at),
-    vault.payoutTokenMinAmount(token, at), vault.payoutTokenMinRate(token, at), vault.MAX_BATCH_SIZE(at)
+    vault.payoutTokenMinAmount(token, at), vault.MAX_BATCH_SIZE(at)
   ]);
   if (staking !== token || tokenIn !== address(config.tokens.TestUSDC ?? config.tokens.USDC, 'USDC')
       || tokenOut !== address(config.contracts.METRO, 'METRO')) throw new Error('Commission vault asset mismatch');
-  if (!allowed || rate.isZero() || receiver === ethers.constants.AddressZero) throw new Error('xMETRO conversion disabled');
+  if (!allowed || receiver === ethers.constants.AddressZero) throw new Error('xMETRO conversion disabled');
   if (!Array.isArray(candidates) || candidates.length > limit.toNumber()) throw new Error('Expected one page of codes');
 
   const codes = [];

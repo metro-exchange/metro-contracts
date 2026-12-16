@@ -44,8 +44,6 @@ interface ICommissionVault {
     function xMetro() external view returns (address);
     function payoutTokenAllowed(address token) external view returns (bool);
     function payoutTokenMinAmount(address token) external view returns (uint256);
-    /// @notice Minimum payout token base units per whole USDC for operator and forced payouts.
-    function payoutTokenMinRate(address token) external view returns (uint256);
     function payoutTokenPreference(bytes32 codeHash) external view returns (address);
     function payoutTokenOverride(bytes32 codeHash) external view returns (address);
     function payoutToken(bytes32 codeHash) external view returns (address);
@@ -96,8 +94,6 @@ interface ICommissionVault {
     function setSwapExecutor(address executor, address xMetro_) external;
     function setPayoutTokenAllowed(address token, bool allowed) external;
     function setPayoutTokenMinAmount(address token, uint256 newMinAmount) external;
-    /// @notice A zero rate disables batches and forced claims for the token.
-    function setPayoutTokenMinRate(address token, uint256 minRate) external;
     function ownerSetPayoutToken(string calldata code, address token) external;
     function setMinClaimAmount(uint256 newMinClaimAmount) external;
     function setMaxCodeDelta(uint256 newMaxCodeDelta) external;
@@ -170,7 +166,6 @@ interface ICommissionVault {
     error QuoteMismatch();
     error QuoteExpired();
     error ConversionAccountingMismatch();
-    error PayoutRateNotSet();
     error SlippageExceeded();
 
     // ── Events ─────────────────────────────────────────────────
@@ -221,7 +216,6 @@ interface ICommissionVault {
     event SwapExecutorSet(address executor, address xMetro);
     event PayoutTokenAllowed(address indexed token, bool allowed);
     event PayoutTokenMinAmountUpdated(address indexed token, uint256 oldAmount, uint256 newAmount);
-    event PayoutTokenMinRateUpdated(address indexed token, uint256 oldRate, uint256 newRate);
     event PayoutTokenSet(bytes32 indexed codeHash, address token);
     event PayoutTokenOverridden(bytes32 indexed codeHash, address token);
     event CommissionsConverted(address indexed token, uint256 codeCount, uint256 usdcIn, uint256 amountDelivered);

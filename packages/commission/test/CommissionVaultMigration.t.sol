@@ -307,7 +307,6 @@ contract CommissionVaultMigrationSimulationTest is Test {
         target.setPayoutTokenAllowed(staking, true);
         target.setPayoutTokenAllowed(other, true);
         target.setPayoutTokenMinAmount(staking, 10e6);
-        target.setPayoutTokenMinRate(staking, 1e18);
     }
 
     function test_migration_unpaidForcedBalanceAndRawPreferencesSurviveCutover() public {

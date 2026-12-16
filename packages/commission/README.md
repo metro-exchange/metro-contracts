@@ -86,11 +86,10 @@ The vault accounts in six-decimal USDC. For xMETRO it buys METRO through [SwapEx
 
 1. On the executor, authorize the vault with `setCaller(vault, true)`. Authorizing the distributor alone only enables its own swaps.
 2. On the vault, call `setSwapExecutor(executor, xMetro)` before enabling xMETRO. Only allow trusted, fee-free ERC20s with stable balance accounting. Tokens other than the configured xMETRO are bought directly.
-3. Set `setPayoutTokenMinRate(token, rate)`. The rate is the minimum **final token base units per whole USDC**. For 18-decimal shares, `1e18` requires at least one xMETRO per USDC. Choose a market-appropriate value and update it as prices change. This is a fixed floor, independent of the operator's quote. Zero disables batches and forced self-claims for that token.
-4. Optionally set `setPayoutTokenMinAmount(token, amount)` in USDC base units (default zero, maximum 100 USDC). This threshold applies to both converted claim paths. `minClaimAmount` applies only to USDC.
-5. Call `setPayoutTokenAllowed(token, true)`. Check the executor, staking asset, rate, threshold and permissions before enabling codes.
+3. Optionally set `setPayoutTokenMinAmount(token, amount)` in USDC base units (default zero, maximum 100 USDC). This threshold applies to both converted claim paths. `minClaimAmount` applies only to USDC.
+4. Call `setPayoutTokenAllowed(token, true)`. Check the executor, staking asset, threshold and permissions before enabling codes.
 
-To replace the executor, authorize the vault on its replacement, call `setSwapExecutor(replacement, xMetro)` and revoke authorization on the retired executor. Pass `address(0)` as the executor to stop conversions. Keep the same staking address while enabled. To change it, first disable both affected tokens, then recheck routes and rates before re-enabling them.
+To replace the executor, authorize the vault on its replacement, call `setSwapExecutor(replacement, xMetro)` and revoke authorization on the retired executor. Pass `address(0)` as the executor to stop conversions. Keep the same staking address while enabled. To change it, first disable both affected tokens, then recheck routes before re-enabling them.
 
 #### Code selection
 
@@ -110,11 +109,13 @@ Use the [exported ABI](../xmetro/integration/abi/CommissionVault.json). The oper
 | `minAmountOut` | Positive minimum in METRO for xMETRO payouts, or in the direct output token |
 | `deadline` | Future Unix timestamp in seconds |
 
-The executor defines the route encoding in `swapData`. The vault checks the USDC spent and the actual assets received, then clears approvals. One batch uses one swap. Each eligible code gets its proportional share, with rounding dust going to the largest. A zero payment, short transfer or breach of the per-code floor after staking and rounding reverts the entire conversion. A voluntary self-claim uses the wallet's own quote. A forced self-claim also enforces the owner's floor.
+The operator supplies the quote for a batch. For a self-claim the registered wallet supplies it, including when the owner requires xMETRO. The vault enforces the quoted minimum. Today the caller is responsible for a fair price. A future `SwapExecutor` can add an oracle check without a vault redeployment.
+
+The executor defines the route encoding in `swapData`. The vault checks the USDC spent and the actual assets received, then clears approvals. One batch uses one swap. Each eligible code gets its proportional share, with rounding dust going to the largest. A zero payment or short transfer reverts the entire conversion.
 
 ### Migration
 
-Deploy the target with `IS_MIGRATION_TARGET=true` and the same USDC. While importing, public registration, claims, payout changes, settlement and surplus forwarding are disabled. Recreate global settings on the target, including roles, limits, timelocks, distributor, executor authorization, staking address, token permissions, rates and thresholds. Stop the old keeper and incoming routing. Resolve pending settlements and payout recoveries before the snapshot.
+Deploy the target with `IS_MIGRATION_TARGET=true` and the same USDC. While importing, public registration, claims, payout changes, settlement and surplus forwarding are disabled. Recreate global settings on the target, including roles, limits, timelocks, distributor, executor authorization, staking address, token permissions and thresholds. Stop the old keeper and incoming routing. Resolve pending settlements and payout recoveries before the snapshot.
 
 #### From the audited USDC-only vault
 

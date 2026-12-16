@@ -381,7 +381,6 @@ deploy_system() {
   send "$swap_executor" "setCaller(address,bool)" "$distributor" true >/dev/null
   send "$swap_executor" "setCaller(address,bool)" "$vault" true >/dev/null
   send "$vault" "setSwapExecutor(address,address)" "$swap_executor" "$xmetro" >/dev/null
-  send "$vault" "setPayoutTokenMinRate(address,uint256)" "$xmetro" "$COMMISSION_XMETRO_MIN_RATE" >/dev/null
   send "$vault" "setPayoutTokenAllowed(address,bool)" "$xmetro" true >/dev/null
   send "$forwarder" "unpause()" >/dev/null
 
@@ -418,7 +417,6 @@ deploy_system() {
   expect "CommissionVault.swapExecutor" "$(call "$vault" "swapExecutor()(address)")" "$swap_executor"
   expect "CommissionVault.xMetro" "$(call "$vault" "xMetro()(address)")" "$xmetro"
   expect "CommissionVault.payoutTokenAllowed" "$(call "$vault" "payoutTokenAllowed(address)(bool)" "$xmetro")" true
-  expect "CommissionVault.payoutTokenMinRate" "$(call "$vault" "payoutTokenMinRate(address)(uint256)" "$xmetro")" "$COMMISSION_XMETRO_MIN_RATE"
   local artifact="$WORK/xmetro/out-deploy/xMETRO.sol/xMETRO.json"
   expect "xMETRO runtime code" "$(mask_immutables "$(cast code "$xmetro" --rpc-url "$RPC_URL")" "$artifact")" \
     "$(mask_immutables "$(jq -r .deployedBytecode.object "$artifact")" "$artifact")"
@@ -466,8 +464,7 @@ deploy_system() {
       },
       commissionVault: {
         settlementTimelock: (env.SETTLEMENT_TIMELOCK | tonumber), payoutTimelock: (env.PAYOUT_TIMELOCK | tonumber),
-        maxCodeDelta: env.MAX_CODE_DELTA, maxBatchDelta: env.MAX_BATCH_DELTA,
-        xMetroMinRate: env.COMMISSION_XMETRO_MIN_RATE
+        maxCodeDelta: env.MAX_CODE_DELTA, maxBatchDelta: env.MAX_BATCH_DELTA
       },
       forwarder: {dripRate: env.FORWARDER_DRIP_RATE, dripPeriod: (env.FORWARDER_DRIP_PERIOD | tonumber), maxReserve: env.FORWARDER_MAX_RESERVE},
       pools: {"METRO/USDC": {address: $pair, deployBlock: $pairBlock}}

@@ -114,7 +114,7 @@ The owner Safe then sends, in order:
 6. `forwarder.setRecipient(distributor)` (sent by the forwarder's owner)
 7. `SwapExecutor.setCaller(distributor, true)` (sent by the executor's owner; the executor is deployed first with `script/DeploySwapExecutor.s.sol`, env block `DeploySwapExecutor`)
 
-For xMETRO commission payouts, also authorize the vault on the executor and configure its staking address, minimum rate and token permissions. See [payout setup and keeper calls](../../../commission/README.md#payout-tokens). A USDC-only vault can skip these steps.
+For xMETRO commission payouts, also authorize the vault on the executor and configure its staking address and token permissions. See [payout setup and keeper calls](../../../commission/README.md#payout-tokens). A USDC-only vault can skip these steps.
 
 ## Exit forfeiture recipient
 

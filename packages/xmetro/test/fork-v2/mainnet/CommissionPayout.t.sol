@@ -36,7 +36,6 @@ contract CommissionPayoutMainnetTest is MainnetForkBase {
     function _configure(CommissionVault target) private {
         executor.setCaller(address(target), true);
         target.setSwapExecutor(address(executor), address(core));
-        target.setPayoutTokenMinRate(address(core), 9e17);
         target.setPayoutTokenAllowed(address(core), true);
     }
 
@@ -165,7 +164,6 @@ contract CommissionPayoutMainnetTest is MainnetForkBase {
         executor = SwapExecutor(receiver);
         _configure(vault);
         vault.setPayoutTokenAllowed(WBTC, true);
-        vault.setPayoutTokenMinRate(WBTC, 1_000);
         vm.prank(affiliate);
         vault.setPayoutToken("opt-in", WBTC);
         vault.convertEligible(
