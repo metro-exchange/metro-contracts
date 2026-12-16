@@ -73,6 +73,16 @@ contract DeployMetroDistributorTest is MetroDistributorFixture {
         DeployMetroDistributor rejected = new DeployMetroDistributor();
         vm.expectRevert(bytes("DeployMetroDistributor: commission vault token mismatch"));
         rejected.run();
+        vm.setEnv("DISTRIBUTOR_COMMISSION_VAULT", vm.toString(address(0)));
+        DeployMetroDistributor splitWithoutVault = new DeployMetroDistributor();
+        vm.expectRevert(bytes("DeployMetroDistributor: split without commission vault"));
+        splitWithoutVault.run();
+        vm.setEnv("DISTRIBUTOR_MAX_COMMISSION_SPLIT_BPS", "0");
+        MetroDistributorV1 vaultless = MetroDistributorV1(new DeployMetroDistributor().run());
+        assertEq(vaultless.commissionVault(), address(0));
+        assertEq(vaultless.maxCommissionSplitBps(), 0);
+        assertEq(vm.readFile(_path(1)).readAddress(".plannedCommissionVault"), address(0));
+        vm.setEnv("DISTRIBUTOR_MAX_COMMISSION_SPLIT_BPS", "1000");
         vm.setEnv("DISTRIBUTOR_COMMISSION_VAULT", vm.toString(address(vault)));
 
         MetroDistributorV1 v1 = MetroDistributorV1(new DeployMetroDistributor().run());
