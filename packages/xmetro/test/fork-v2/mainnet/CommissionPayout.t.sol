@@ -119,7 +119,10 @@ contract CommissionPayoutMainnetTest is MainnetForkBase {
         uint256 earned = core.claimable(affiliate);
         assertApproxEqAbs(earned, 40e6, 1);
 
-        ICommissionVault.ConversionQuote memory second = _quote(80e6);
+        (uint256 usdcIn, bool[] memory eligible) = next.previewConversion(_codes(), address(core));
+        assertEq(usdcIn, 80e6);
+        assertTrue(eligible[0] && eligible[1]);
+        ICommissionVault.ConversionQuote memory second = _quote(usdcIn);
         next.convertEligible(_codes(), second, route);
         uint256 optInShares = second.minAmountOut / 4;
         assertEq(core.balanceOf(affiliate), first.minAmountOut + optInShares);
@@ -139,7 +142,9 @@ contract CommissionPayoutMainnetTest is MainnetForkBase {
     }
 
     function test_v2RejectsStaleQuoteBeforeSpendingUSDC() public {
-        ICommissionVault.ConversionQuote memory stale = _quote(160e6);
+        (uint256 usdcIn,) = vault.previewConversion(_codes(), address(core));
+        assertEq(usdcIn, 160e6);
+        ICommissionVault.ConversionQuote memory stale = _quote(usdcIn);
         _settle(vault, 120e6);
         _fundUSDC(address(vault), 20e6);
         bytes memory route = SwapData.v2(USDC, address(metro));

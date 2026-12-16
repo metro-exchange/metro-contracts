@@ -42,7 +42,7 @@ These are integration examples, not a deployment script or a promise that an ext
 
 `prepareXMetroCommissions(signer, config, candidates, getQuote)` in [backend-actions.mjs](backend-actions.mjs) prepares one page for the vault operator. Set `contracts.CommissionVault`, `contracts.xMETRO`, `contracts.METRO` and `tokens.USDC` (or `tokens.TestUSDC`) in the verified config. Complete the [vault setup](../../../commission/README.md#owner-setup) first.
 
-Pass code strings and a pricing callback. The helper filters eligibility at a single block and asks the callback to quote the exact USDC input for METRO. The swap receiver is the vault's SwapExecutor. Return `{ usdcIn, minAmountOut, deadline, swapData }` from the same quote. Use METRO units for the minimum and Unix seconds for the expiry.
+Pass code strings and a pricing callback. The helper calls `previewConversion` once per page at the same block as the asset checks. The vault selects eligible codes, counts duplicates once and supplies the exact USDC input for the METRO quote. The swap receiver is the vault's SwapExecutor. Return `{ usdcIn, minAmountOut, deadline, swapData }` from the same quote. Use METRO units for the minimum and Unix seconds for the expiry.
 
 ```js
 import { prepareXMetroCommissions } from './backend-actions.mjs';

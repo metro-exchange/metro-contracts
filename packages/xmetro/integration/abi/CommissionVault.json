@@ -472,19 +472,6 @@
   },
   {
     "type": "function",
-    "name": "migrationSource",
-    "inputs": [],
-    "outputs": [
-      {
-        "name": "",
-        "type": "address",
-        "internalType": "contract ICommissionVault"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
     "name": "minClaimAmount",
     "inputs": [],
     "outputs": [
@@ -795,6 +782,35 @@
         "name": "effectiveAt",
         "type": "uint40",
         "internalType": "uint40"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "previewConversion",
+    "inputs": [
+      {
+        "name": "codes",
+        "type": "string[]",
+        "internalType": "string[]"
+      },
+      {
+        "name": "token",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "usdcIn",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "eligible",
+        "type": "bool[]",
+        "internalType": "bool[]"
       }
     ],
     "stateMutability": "view"

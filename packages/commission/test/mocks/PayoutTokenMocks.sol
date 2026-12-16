@@ -33,7 +33,7 @@ contract FakeXMetro is ERC20 {
     address public immutable METRO;
     uint256 private metroPerShare = 1;
     bool private paused;
-    bool public shortStake;
+    bool private shortStake;
 
     constructor(address metro_) ERC20("xMETRO", "xMETRO") {
         METRO = metro_;

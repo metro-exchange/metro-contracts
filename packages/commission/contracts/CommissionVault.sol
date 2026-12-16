@@ -12,9 +12,14 @@ import {ISwapExecutor} from "@metro/swap/src/ISwapExecutor.sol";
 contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
     using SafeERC20 for IERC20;
 
-    struct PayoutBatch {
-        address[] payouts;
-        uint256[] amounts;
+    struct Payout {
+        bytes32 codeHash;
+        address recipient;
+        uint256 amount;
+    }
+
+    struct ConversionBatch {
+        Payout[] payouts;
         uint256 count;
         uint256 totalIn;
     }
@@ -64,10 +69,9 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
 
     // Migration
     bool public migrationFinalized;
-    ICommissionVault public migrationSource;
+    ICommissionVault private _migrationSource;
     uint256 public migrationRevision;
     uint256 private _sourceRevision;
-    // Balances alone cannot detect missing zero-earning registrations or pre-registration overrides.
     uint256 public registeredCodeCount;
     uint256 public payoutTokenOverrideCount;
 
@@ -97,6 +101,11 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
 
     modifier whenLive() {
         _requireLive();
+        _;
+    }
+
+    modifier duringMigration() {
+        if (migrationFinalized) revert MigrationAlreadyFinalized();
         _;
     }
 
@@ -205,9 +214,13 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
         nonReentrant
         whenLive
     {
-        if (quote.token == address(0)) revert ZeroPayoutToken();
-        _requireSelectable(quote.token);
-        PayoutBatch memory batch = _settleEligible(codes, quote.token, payoutTokenMinAmount[quote.token]);
+        uint256 minimum = _conversionMinimum(quote.token, codes.length);
+        ConversionBatch memory batch;
+        batch.payouts = new Payout[](codes.length);
+        for (uint256 i; i < codes.length; i++) {
+            Payout memory payout = _eligiblePayout(codes[i], quote.token, minimum);
+            if (payout.amount != 0) _queueConversion(batch, payout);
+        }
         if (batch.count == 0) return;
 
         _convertAndPay(batch, quote, swapData);
@@ -250,7 +263,7 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
     function claim(string calldata code) external whenLive nonReentrant {
         bytes32 codeHash = keccak256(bytes(code));
         if (payoutToken(codeHash) != address(0)) revert PaidInToken();
-        _settleOwnClaim(codeHash, address(0));
+        _payUsdc(_ownClaim(codeHash, minClaimAmount));
     }
 
     /// @inheritdoc ICommissionVault
@@ -264,11 +277,9 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
         if (token == address(0)) revert PaidInUsdc();
         if (token != quote.token) revert QuoteMismatch();
         _requireSelectable(token);
-        uint256 owed = _settleOwnClaim(codeHash, token);
-
-        PayoutBatch memory batch = PayoutBatch(new address[](1), new uint256[](1), 1, owed);
-        batch.payouts[0] = msg.sender;
-        batch.amounts[0] = owed;
+        ConversionBatch memory batch;
+        batch.payouts = new Payout[](1);
+        _queueConversion(batch, _ownClaim(codeHash, payoutTokenMinAmount[token]));
         _convertAndPay(batch, quote, swapData);
     }
 
@@ -295,10 +306,6 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
 
     /// @inheritdoc ICommissionVault
     function registerCode(string calldata code, address payout) external {
-        // Same self-service registration, but the affiliate can direct payouts to a
-        // different wallet (e.g. a treasury or cold wallet) instead of the tx sender.
-        // A zero payout means "no custom address given" and binds to the sender, so
-        // the option stays optional however the caller encodes it.
         _registerCode(code, payout == address(0) ? msg.sender : payout);
     }
 
@@ -307,14 +314,9 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
         bytes32 codeHash = keccak256(bytes(code));
         if (payoutAddress[codeHash] != address(0)) revert AlreadyRegistered();
         if (!migrationFinalized) revert MigrationNotFinalized();
-        // Two guards, two windows: _pendingInBatch covers a proposed-but-not-yet-
-        // activated batch (cumulativeAmount is still 0 then), cumulativeAmount the
-        // activated one. Self-service stays blocked for either; owner binds via
-        // ownerRegisterCode.
-        if (!(!_pendingInBatch[codeHash])) revert SettlementPending();
-        if (!(cumulativeAmount[codeHash] == 0)) revert CodeHasValue();
-        payoutAddress[codeHash] = payout;
-        registeredCodeCount++;
+        if (_pendingInBatch[codeHash]) revert SettlementPending();
+        if (cumulativeAmount[codeHash] != 0) revert CodeHasValue();
+        _bindPayout(codeHash, payout);
         emit CodeRegistered(codeHash, code, payout);
     }
 
@@ -368,10 +370,29 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
     /// @inheritdoc ICommissionVault
     function payoutToken(bytes32 codeHash) public view returns (address) {
         address forced = payoutTokenOverride[codeHash];
-        // A disabled forced token suspends payout until the owner explicitly changes the deal.
         if (forced != address(0)) return forced;
         address selected = payoutTokenPreference[codeHash];
         return payoutTokenAllowed[selected] ? selected : address(0);
+    }
+
+    /// @inheritdoc ICommissionVault
+    function previewConversion(string[] calldata codes, address token)
+        external
+        view
+        whenLive
+        returns (uint256 usdcIn, bool[] memory eligible)
+    {
+        uint256 minimum = _conversionMinimum(token, codes.length);
+        eligible = new bool[](codes.length);
+        bytes32[] memory seen = new bytes32[](codes.length);
+        uint256 count;
+        for (uint256 i; i < codes.length; i++) {
+            Payout memory payout = _eligiblePayout(codes[i], token, minimum);
+            if (payout.amount == 0 || _contains(seen, count, payout.codeHash)) continue;
+            seen[count++] = payout.codeHash;
+            eligible[i] = true;
+            usdcIn += payout.amount;
+        }
     }
 
     /// @inheritdoc ICommissionVault
@@ -381,13 +402,7 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
 
     /// @inheritdoc ICommissionVault
     function getClaimable(string calldata code) external view returns (uint256) {
-        bytes32 codeHash = keccak256(bytes(code));
-        uint256 cumulative = cumulativeAmount[codeHash];
-        uint256 alreadyClaimed = claimed[codeHash];
-        if (cumulative <= alreadyClaimed) {
-            return 0;
-        }
-        return cumulative - alreadyClaimed;
+        return _outstanding(keccak256(bytes(code)));
     }
 
     /// @inheritdoc ICommissionVault
@@ -398,15 +413,11 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
 
     /// @inheritdoc ICommissionVault
     function requiredReserve() public view returns (uint256) {
-        // Include pending increases so a surplus transfer cannot spend their funding.
-        uint256 owed = totalOwed + _pendingIncrease;
-        return owed >= totalClaimed ? owed - totalClaimed : 0;
+        return totalOwed + _pendingIncrease - totalClaimed;
     }
 
     /// @inheritdoc ICommissionVault
     function requiredTopUp() external view returns (uint256) {
-        // The exact USDC the vault is short of its required reserve — what an external
-        // distributor must push in so the vault can cover all outstanding commissions.
         uint256 reserve = requiredReserve();
         uint256 balance = usdc.balanceOf(address(this));
         return balance >= reserve ? 0 : reserve - balance;
@@ -465,27 +476,24 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
 
     function ownerRegisterCode(string calldata code, address payout) external onlyOwner {
         _beforeOwnerPayoutEdit();
-        // Break-glass: no pending-settlement guard, unlike _registerCode — a
-        // settlement never touches the payout, so there is nothing to race.
         bytes32 codeHash = keccak256(bytes(code));
-        if (!(payoutAddress[codeHash] == address(0))) revert AlreadyRegistered();
-        if (!(payout != address(0))) revert ZeroPayout();
-        payoutAddress[codeHash] = payout;
-        registeredCodeCount++;
+        if (payoutAddress[codeHash] != address(0)) revert AlreadyRegistered();
+        if (payout == address(0)) revert ZeroPayout();
+        _bindPayout(codeHash, payout);
         emit CodeRegistered(codeHash, code, payout);
     }
 
     /// @inheritdoc ICommissionVault
     function ownerDistribute(string[] calldata codes) external onlyOwner nonReentrant whenLive {
-        PayoutBatch memory batch = _settleEligible(codes, address(0), 0);
-        emit CommissionsDistributed(batch.count, batch.totalIn);
+        (uint256 count, uint256 total) = _distributeUsdc(codes, 0);
+        emit CommissionsDistributed(count, total);
     }
 
     /// @inheritdoc ICommissionVault
     function distributeEligible(string[] calldata codes) external nonReentrant whenLive {
-        if (!(msg.sender == operator || msg.sender == guardian || msg.sender == owner)) revert NotAuthorized();
-        PayoutBatch memory batch = _settleEligible(codes, address(0), minClaimAmount);
-        emit EligibleDistribution(msg.sender, batch.count, batch.totalIn, codes.length - batch.count);
+        if (msg.sender != operator && msg.sender != guardian && msg.sender != owner) revert NotAuthorized();
+        (uint256 count, uint256 total) = _distributeUsdc(codes, minClaimAmount);
+        emit EligibleDistribution(msg.sender, count, total, codes.length - count);
     }
 
     /// @inheritdoc ICommissionVault
@@ -517,7 +525,6 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
             address metro = IXMetroStaking(xMetro_).METRO();
             if (metro.code.length == 0 || metro == address(usdc) || metro == xMetro_) revert InvalidPayoutToken();
         }
-        // Executor rotation must not change the swap asset for an enabled token.
         if (xMetro_ != xMetro && (payoutTokenAllowed[xMetro] || payoutTokenAllowed[xMetro_])) {
             revert InvalidPayoutToken();
         }
@@ -549,10 +556,7 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
         _beforeOwnerPayoutEdit();
         _requireSelectable(token);
         bytes32 codeHash = keccak256(bytes(code));
-        address previous = payoutTokenOverride[codeHash];
-        if (previous == address(0) && token != address(0)) payoutTokenOverrideCount++;
-        if (previous != address(0) && token == address(0)) payoutTokenOverrideCount--;
-        payoutTokenOverride[codeHash] = token;
+        _setPayoutOverride(codeHash, token);
         emit PayoutTokenOverridden(codeHash, token);
     }
 
@@ -581,83 +585,83 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
     function seedClaimed(bytes32[] calldata codeHashes, uint256[] calldata amounts, address[] calldata payouts)
         external
         onlyOwner
+        duringMigration
     {
-        if (migrationFinalized) revert MigrationAlreadyFinalized();
-        if (address(migrationSource) != address(0)) revert InvalidMigrationSource();
-        if (!(codeHashes.length == amounts.length && codeHashes.length == payouts.length)) revert LengthMismatch();
-        if (!(codeHashes.length <= MAX_BATCH_SIZE)) revert BatchTooLarge();
+        if (address(_migrationSource) != address(0)) revert InvalidMigrationSource();
+        if (codeHashes.length != amounts.length || codeHashes.length != payouts.length) revert LengthMismatch();
+        if (codeHashes.length > MAX_BATCH_SIZE) revert BatchTooLarge();
 
-        for (uint256 i = 0; i < codeHashes.length; i++) {
-            if (!(codeHashes[i] != bytes32(0))) revert ZeroCodeHash();
-            if (!(amounts[i] > 0)) revert ZeroAmount();
-            if (!(payouts[i] != address(0))) revert ZeroPayout();
-            if (payoutAddress[codeHashes[i]] != address(0) || cumulativeAmount[codeHashes[i]] != 0) {
-                revert AlreadyKnown();
-            }
+        for (uint256 i; i < codeHashes.length; i++) {
+            bytes32 key = codeHashes[i];
+            uint256 amount = amounts[i];
+            address payout = payouts[i];
+            if (key == bytes32(0)) revert ZeroCodeHash();
+            if (amount == 0) revert ZeroAmount();
+            if (payout == address(0)) revert ZeroPayout();
+            if (payoutAddress[key] != address(0)) revert AlreadyKnown();
 
-            // Seed net-zero (cumulative == claimed) and bump both aggregates
-            // together, so mustRetain stays correct and later settlements compute
-            // their delta from the seeded baseline rather than from zero.
-            payoutAddress[codeHashes[i]] = payouts[i];
-            claimed[codeHashes[i]] = amounts[i];
-            cumulativeAmount[codeHashes[i]] = amounts[i];
-            totalClaimed += amounts[i];
-            totalOwed += amounts[i];
-            emit ClaimedSeeded(codeHashes[i], payouts[i], amounts[i]);
+            _bindPayout(key, payout);
+            _restoreEntitlement(key, amount, amount);
+            emit ClaimedSeeded(key, payout, amount);
         }
-        registeredCodeCount += codeHashes.length;
     }
 
     /// @inheritdoc ICommissionVault
-    function seedFromVault(ICommissionVault source, bytes32[] calldata codeHashes) external onlyOwner {
-        if (migrationFinalized) revert MigrationAlreadyFinalized();
-        if (codeHashes.length == 0) revert EmptyBatch();
-        if (codeHashes.length > MAX_BATCH_SIZE) revert BatchTooLarge();
+    function seedFromVault(ICommissionVault source, bytes32[] calldata codeHashes) external onlyOwner duringMigration {
+        _requireBatchSize(codeHashes.length);
         _checkMigrationSource(source);
-        if (address(migrationSource) == address(0)) {
-            if (totalOwed != 0 || registeredCodeCount != 0 || payoutTokenOverrideCount != 0) {
-                revert InvalidMigrationSource();
-            }
-            migrationSource = source;
+        if (address(_migrationSource) == address(0)) {
+            if (registeredCodeCount != 0 || payoutTokenOverrideCount != 0) revert InvalidMigrationSource();
+            _migrationSource = source;
             _sourceRevision = source.migrationRevision();
         }
 
         for (uint256 i; i < codeHashes.length; i++) {
-            bytes32 key = codeHashes[i];
-            if (key == bytes32(0)) revert ZeroCodeHash();
-            if (
-                payoutAddress[key] != address(0) || cumulativeAmount[key] != 0 || payoutTokenOverride[key] != address(0)
-            ) {
-                revert AlreadyKnown();
-            }
-            (, uint40 effectiveAt) = source.pendingPayoutChange(key);
-            if (effectiveAt != 0) revert ChangePending();
-            (address payout, uint256 cumulative) = source.entitlements(key);
-            uint256 paid = source.claimed(key);
-            address forced = source.payoutTokenOverride(key);
-            if (payout == address(0) && cumulative == 0 && forced == address(0)) revert CodeNotOnChain();
-            if (paid > cumulative) revert InvalidMigrationSource();
-
-            if (payout != address(0)) {
-                payoutAddress[key] = payout;
-                registeredCodeCount++;
-            }
-            if (forced != address(0)) {
-                payoutTokenOverride[key] = forced;
-                payoutTokenOverrideCount++;
-            }
-            payoutTokenPreference[key] = source.payoutTokenPreference(key);
-            cumulativeAmount[key] = cumulative;
-            claimed[key] = paid;
-            totalOwed += cumulative;
-            totalClaimed += paid;
-            emit CodeMigrated(address(source), key, payout, cumulative, paid);
+            _importCode(source, codeHashes[i]);
         }
     }
 
-    // Keep one consistent snapshot even when the owner edits a paused source or resumes normal operations.
+    function _importCode(ICommissionVault source, bytes32 key) private {
+        if (key == bytes32(0)) revert ZeroCodeHash();
+        if (payoutAddress[key] != address(0) || cumulativeAmount[key] != 0 || payoutTokenOverride[key] != address(0)) {
+            revert AlreadyKnown();
+        }
+        (, uint40 effectiveAt) = source.pendingPayoutChange(key);
+        if (effectiveAt != 0) revert ChangePending();
+        (address payout, uint256 cumulative) = source.entitlements(key);
+        uint256 paid = source.claimed(key);
+        address forced = source.payoutTokenOverride(key);
+        if (payout == address(0) && cumulative == 0 && forced == address(0)) revert CodeNotOnChain();
+        if (paid > cumulative) revert InvalidMigrationSource();
+
+        if (payout != address(0)) _bindPayout(key, payout);
+        if (forced != address(0)) _setPayoutOverride(key, forced);
+        payoutTokenPreference[key] = source.payoutTokenPreference(key);
+        _restoreEntitlement(key, cumulative, paid);
+        emit CodeMigrated(address(source), key, payout, cumulative, paid);
+    }
+
+    function _restoreEntitlement(bytes32 key, uint256 cumulative, uint256 paid) private {
+        cumulativeAmount[key] = cumulative;
+        claimed[key] = paid;
+        totalOwed += cumulative;
+        totalClaimed += paid;
+    }
+
+    function _bindPayout(bytes32 key, address payout) private {
+        payoutAddress[key] = payout;
+        registeredCodeCount++;
+    }
+
+    function _setPayoutOverride(bytes32 key, address token) private {
+        address previous = payoutTokenOverride[key];
+        if (previous == address(0) && token != address(0)) payoutTokenOverrideCount++;
+        if (previous != address(0) && token == address(0)) payoutTokenOverrideCount--;
+        payoutTokenOverride[key] = token;
+    }
+
     function _beforeOwnerPayoutEdit() private {
-        if (!migrationFinalized && address(migrationSource) != address(0)) revert MigrationNotFinalized();
+        if (!migrationFinalized && address(_migrationSource) != address(0)) revert MigrationNotFinalized();
         if (paused) migrationRevision++;
     }
 
@@ -667,24 +671,22 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
                 || source.usdc() != usdc || source.pendingActivationTime() != 0
         ) revert InvalidMigrationSource();
         if (
-            address(migrationSource) != address(0)
-                && (source != migrationSource || source.migrationRevision() != _sourceRevision)
+            address(_migrationSource) != address(0)
+                && (source != _migrationSource || source.migrationRevision() != _sourceRevision)
         ) {
             revert InvalidMigrationSource();
         }
     }
 
     /// @inheritdoc ICommissionVault
-    function migrateBalance(address oldVault, uint256 amount) external onlyOwner nonReentrant {
-        if (migrationFinalized) revert MigrationAlreadyFinalized();
+    function migrateBalance(address oldVault, uint256 amount) external onlyOwner nonReentrant duringMigration {
         usdc.safeTransferFrom(oldVault, address(this), amount);
         emit BalanceMigrated(oldVault, amount);
     }
 
     /// @inheritdoc ICommissionVault
-    function finalizeMigration() external onlyOwner {
-        if (migrationFinalized) revert MigrationAlreadyFinalized();
-        ICommissionVault source = migrationSource;
+    function finalizeMigration() external onlyOwner duringMigration {
+        ICommissionVault source = _migrationSource;
         if (address(source) != address(0)) {
             _checkMigrationSource(source);
             if (
@@ -730,58 +732,82 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
         if (amount > MAX_MIN_CLAIM_AMOUNT) revert ExceedsMaxMinClaim();
     }
 
-    function _settleClaim(bytes32 codeHash, address payout, uint256 owed, address token) private {
-        uint256 cumulative = cumulativeAmount[codeHash];
-        claimed[codeHash] = cumulative;
-        totalClaimed += owed;
-        // Keep the original USDC Transfer and CommissionClaimed events together and in order.
-        if (token == address(0)) usdc.safeTransfer(payout, owed);
-        emit CommissionClaimed(codeHash, payout, owed, cumulative);
+    function _requireBatchSize(uint256 length) private pure {
+        if (length == 0) revert EmptyBatch();
+        if (length > MAX_BATCH_SIZE) revert BatchTooLarge();
     }
 
-    function _settleOwnClaim(bytes32 codeHash, address token) private returns (uint256 owed) {
-        if (msg.sender != payoutAddress[codeHash]) revert WrongSender();
-        owed = cumulativeAmount[codeHash] - claimed[codeHash];
+    function _conversionMinimum(address token, uint256 length) private view returns (uint256) {
+        if (token == address(0)) revert ZeroPayoutToken();
+        _requireSelectable(token);
+        _requireBatchSize(length);
+        return payoutTokenMinAmount[token];
+    }
+
+    function _contains(bytes32[] memory keys, uint256 count, bytes32 key) private pure returns (bool) {
+        for (uint256 i; i < count; i++) {
+            if (keys[i] == key) return true;
+        }
+        return false;
+    }
+
+    function _outstanding(bytes32 key) private view returns (uint256) {
+        return cumulativeAmount[key] - claimed[key];
+    }
+
+    function _ownClaim(bytes32 key, uint256 minimum) private view returns (Payout memory) {
+        if (msg.sender != payoutAddress[key]) revert WrongSender();
+        uint256 owed = _outstanding(key);
         if (owed == 0) revert NothingToClaim();
-        uint256 minAmount = token == address(0) ? minClaimAmount : payoutTokenMinAmount[token];
-        if (owed < minAmount) revert BelowMinimumClaim();
+        if (owed < minimum) revert BelowMinimumClaim();
         if (owed > usdc.balanceOf(address(this))) revert VaultUnderfunded();
-        _settleClaim(codeHash, msg.sender, owed, token);
+        return Payout(key, msg.sender, owed);
     }
 
-    function _settleEligible(string[] calldata codes, address token, uint256 minAmount)
+    function _eligiblePayout(string calldata code, address token, uint256 minimum)
         private
-        returns (PayoutBatch memory batch)
+        view
+        returns (Payout memory payout)
     {
-        uint256 len = codes.length;
-        if (len == 0) revert EmptyBatch();
-        if (len > MAX_BATCH_SIZE) revert BatchTooLarge();
+        bytes32 key = keccak256(bytes(code));
+        address recipient = payoutAddress[key];
+        if (recipient == address(0) || recipient == address(this)) return payout;
+        if (pendingPayoutChange[key].effectiveAt != 0 || payoutToken(key) != token) return payout;
+        uint256 owed = _outstanding(key);
+        if (owed < minimum) return payout;
+        return Payout(key, recipient, owed);
+    }
 
-        if (token != address(0)) {
-            batch.payouts = new address[](len);
-            batch.amounts = new uint256[](len);
-        }
-        for (uint256 i = 0; i < len; i++) {
-            bytes32 codeHash = keccak256(bytes(codes[i]));
-            address payout = payoutAddress[codeHash];
-            uint256 owed = cumulativeAmount[codeHash] - claimed[codeHash];
-            if (
-                payout == address(0) || payout == address(this) || pendingPayoutChange[codeHash].effectiveAt != 0
-                    || payoutToken(codeHash) != token || owed == 0 || owed < minAmount
-            ) {
-                continue;
-            }
-            _settleClaim(codeHash, payout, owed, token);
-            if (token != address(0)) {
-                batch.payouts[batch.count] = payout;
-                batch.amounts[batch.count] = owed;
-            }
-            batch.totalIn += owed;
-            batch.count++;
+    function _distributeUsdc(string[] calldata codes, uint256 minimum) private returns (uint256 count, uint256 total) {
+        _requireBatchSize(codes.length);
+        for (uint256 i; i < codes.length; i++) {
+            Payout memory payout = _eligiblePayout(codes[i], address(0), minimum);
+            if (payout.amount == 0) continue;
+            _payUsdc(payout);
+            count++;
+            total += payout.amount;
         }
     }
 
-    // Keep route encoding in the replaceable executor. The vault enforces the quote and checks both balances.
+    function _recordClaim(Payout memory payout) private returns (uint256 cumulative) {
+        cumulative = cumulativeAmount[payout.codeHash];
+        claimed[payout.codeHash] = cumulative;
+        totalClaimed += payout.amount;
+    }
+
+    function _payUsdc(Payout memory payout) private {
+        uint256 cumulative = _recordClaim(payout);
+        usdc.safeTransfer(payout.recipient, payout.amount);
+        emit CommissionClaimed(payout.codeHash, payout.recipient, payout.amount, cumulative);
+    }
+
+    function _queueConversion(ConversionBatch memory batch, Payout memory payout) private {
+        uint256 cumulative = _recordClaim(payout);
+        batch.payouts[batch.count++] = payout;
+        batch.totalIn += payout.amount;
+        emit CommissionClaimed(payout.codeHash, payout.recipient, payout.amount, cumulative);
+    }
+
     function _swapOwed(ConversionQuote calldata quote, uint256 amountIn, bytes calldata swapData)
         private
         returns (uint256 amountOut)
@@ -826,26 +852,31 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
         if (shares != minted || metro.balanceOf(address(this)) != metroBefore) revert ConversionAccountingMismatch();
     }
 
-    function _convertAndPay(PayoutBatch memory batch, ConversionQuote calldata quote, bytes calldata swapData) private {
+    function _convertAndPay(ConversionBatch memory batch, ConversionQuote calldata quote, bytes calldata swapData)
+        private
+    {
         address token = quote.token;
         uint256 heldBefore = IERC20(token).balanceOf(address(this));
         uint256 amountOut = _swapOwed(quote, batch.totalIn, swapData);
-
-        // Split pro rata, paying the largest code last so it receives the rounding remainder.
-        uint256 largest;
-        for (uint256 i = 1; i < batch.count; i++) {
-            if (batch.amounts[i] > batch.amounts[largest]) largest = i;
-        }
-        uint256 distributed;
-        for (uint256 i; i < batch.count; i++) {
-            if (i == largest) continue;
-            uint256 share = Math.mulDiv(amountOut, batch.amounts[i], batch.totalIn);
-            distributed += share;
-            _sendConverted(token, batch.payouts[i], share);
-        }
-        _sendConverted(token, batch.payouts[largest], amountOut - distributed);
+        _payProRata(batch, token, amountOut);
         if (IERC20(token).balanceOf(address(this)) != heldBefore) revert ConversionAccountingMismatch();
         emit CommissionsConverted(token, batch.count, batch.totalIn, amountOut);
+    }
+
+    function _payProRata(ConversionBatch memory batch, address token, uint256 amountOut) private {
+        uint256 largest;
+        for (uint256 i = 1; i < batch.count; i++) {
+            if (batch.payouts[i].amount > batch.payouts[largest].amount) largest = i;
+        }
+        uint256 remaining = amountOut;
+        for (uint256 i; i < batch.count; i++) {
+            if (i == largest) continue;
+            Payout memory payout = batch.payouts[i];
+            uint256 share = Math.mulDiv(amountOut, payout.amount, batch.totalIn);
+            remaining -= share;
+            _sendConverted(token, payout.recipient, share);
+        }
+        _sendConverted(token, batch.payouts[largest].recipient, remaining);
     }
 
     function _sendConverted(address token, address payout, uint256 amount) private {

@@ -480,7 +480,15 @@ contract CommissionVaultPayoutChangeTest is Test {
     function test_constructor_revertsShortPayoutTimelock() public {
         vm.expectRevert(ICommissionVault.PayoutTimelockTooShort.selector);
         new CommissionVault(
-            address(usdc), distributor, operator, guardian, MAX_CODE_DELTA, MAX_BATCH_DELTA, false, SETTLEMENT_TIMELOCK, 59
+            address(usdc),
+            distributor,
+            operator,
+            guardian,
+            MAX_CODE_DELTA,
+            MAX_BATCH_DELTA,
+            false,
+            SETTLEMENT_TIMELOCK,
+            59
         );
     }
 

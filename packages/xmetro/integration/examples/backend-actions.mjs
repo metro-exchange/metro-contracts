@@ -52,36 +52,23 @@ export async function readRevenueDistributions(provider, config, fromBlock, toBl
   return distributor.queryFilter(distributor.filters.Distributed(), fromBlock, toBlock);
 }
 
-// Quote one page using a consistent snapshot. Simulate against current state before returning an unsigned call.
 export async function prepareXMetroCommissions(signer, config, candidates, getQuote) {
   await assertChain(signer, config);
+  if (!Array.isArray(candidates)) throw new Error('Expected one page of codes');
+  if (!candidates.length) return null;
   const vault = new ethers.Contract(address(config.contracts.CommissionVault, 'CommissionVault'), commissionVaultAbi, signer);
   const token = address(config.contracts.xMETRO, 'xMETRO');
   const core = new ethers.Contract(token, coreAbi.filter(entry => entry.name === 'METRO'), signer);
   const blockTag = await signer.provider.getBlockNumber();
   const at = { blockTag };
-  const [staking, tokenIn, tokenOut, receiver, allowed, minimum, limit] = await Promise.all([
-    vault.xMetro(at), vault.usdc(at), core.METRO(at), vault.swapExecutor(at), vault.payoutTokenAllowed(token, at),
-    vault.payoutTokenMinAmount(token, at), vault.MAX_BATCH_SIZE(at)
+  const [staking, tokenIn, tokenOut, receiver, [usdcIn, eligible]] = await Promise.all([
+    vault.xMetro(at), vault.usdc(at), core.METRO(at), vault.swapExecutor(at), vault.previewConversion(candidates, token, at)
   ]);
   if (staking !== token || tokenIn !== address(config.tokens.TestUSDC ?? config.tokens.USDC, 'USDC')
       || tokenOut !== address(config.contracts.METRO, 'METRO')) throw new Error('Commission vault asset mismatch');
-  if (!allowed || receiver === ethers.constants.AddressZero) throw new Error('xMETRO conversion disabled');
-  if (!Array.isArray(candidates) || candidates.length > limit.toNumber()) throw new Error('Expected one page of codes');
+  if (receiver === ethers.constants.AddressZero) throw new Error('xMETRO conversion disabled');
 
-  const codes = [];
-  let usdcIn = ethers.constants.Zero;
-  for (const code of new Set(candidates)) {
-    const key = ethers.utils.id(code);
-    const [[payout, cumulative, paid], selection, pending] = await Promise.all([
-      vault.getEntitlement(code, at), vault.payoutToken(key, at), vault.pendingPayoutChange(key, at)
-    ]);
-    const owed = cumulative.sub(paid);
-    if (payout === ethers.constants.AddressZero || payout === vault.address || pending.effectiveAt !== 0
-        || selection !== token || owed.isZero() || owed.lt(minimum)) continue;
-    codes.push(code);
-    usdcIn = usdcIn.add(owed);
-  }
+  const codes = candidates.filter((_, index) => eligible[index]);
   if (!codes.length) return null;
 
   const price = await getQuote({ tokenIn, tokenOut, usdcIn, receiver, blockTag });

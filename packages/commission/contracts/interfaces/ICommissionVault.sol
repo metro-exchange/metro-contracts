@@ -30,7 +30,6 @@ interface ICommissionVault {
     function maxCodeDelta() external view returns (uint256);
     function maxBatchDelta() external view returns (uint256);
     function migrationFinalized() external view returns (bool);
-    function migrationSource() external view returns (ICommissionVault);
     function migrationRevision() external view returns (uint256);
     function paused() external view returns (bool);
     function registeredCodeCount() external view returns (uint256);
@@ -47,6 +46,10 @@ interface ICommissionVault {
     function payoutTokenPreference(bytes32 codeHash) external view returns (address);
     function payoutTokenOverride(bytes32 codeHash) external view returns (address);
     function payoutToken(bytes32 codeHash) external view returns (address);
+    function previewConversion(string[] calldata codes, address token)
+        external
+        view
+        returns (uint256 usdcIn, bool[] memory eligible);
 
     function getClaimable(string calldata code) external view returns (uint256);
     function getEntitlement(string calldata code)
@@ -57,7 +60,6 @@ interface ICommissionVault {
     // ── Operator ───────────────────────────────────────────────
     function proposeSettlement(string[] calldata codes, uint256[] calldata cumulativeAmounts) external;
     function processIncoming() external;
-    /// @notice Pay eligible codes for the quoted token in a single exact-input swap.
     function convertEligible(string[] calldata codes, ConversionQuote calldata quote, bytes calldata swapData) external;
 
     // ── Anyone (after timelock) ────────────────────────────────
@@ -72,7 +74,6 @@ interface ICommissionVault {
     // ── Affiliate: self-service payout change ──────────────────
     function changePayoutAddress(string calldata code, address newPayout) external;
     function setPayoutToken(string calldata code, address token) external;
-    /// @notice Convert the caller's full entitlement at the quoted input and token.
     function claimConverted(string calldata code, ConversionQuote calldata quote, bytes calldata swapData) external;
 
     // ── Operator / Guardian / Owner ────────────────────────────
@@ -99,7 +100,6 @@ interface ICommissionVault {
     function setMaxCodeDelta(uint256 newMaxCodeDelta) external;
     function setMaxBatchDelta(uint256 newMaxBatchDelta) external;
     function seedClaimed(bytes32[] calldata codeHashes, uint256[] calldata amounts, address[] calldata payouts) external;
-    /// @notice Import balances and payout choices from one paused, payout-aware predecessor.
     function seedFromVault(ICommissionVault source, bytes32[] calldata codeHashes) external;
     function migrateBalance(address oldVault, uint256 amount) external;
     function finalizeMigration() external;

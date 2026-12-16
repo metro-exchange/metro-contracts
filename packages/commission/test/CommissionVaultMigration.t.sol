@@ -154,6 +154,8 @@ contract CommissionVaultMigrationSimulationTest is Test {
         vm.prank(operator);
         vm.expectRevert(ICommissionVault.MigrationNotFinalized.selector);
         target.proposeSettlement(_codes1("codeA"), amounts);
+        vm.expectRevert(ICommissionVault.MigrationNotFinalized.selector);
+        target.previewConversion(_codes1("codeA"), address(1));
     }
 
     function test_migration_seedCannotReplaceAnExistingBinding() public {
@@ -244,6 +246,34 @@ contract CommissionVaultMigrationSimulationTest is Test {
         target.ownerRegisterCode("new", affiliate1);
     }
 
+    function test_migration_rejectsOverpaidEntryBeforeRestoringBalances() public {
+        _settle(oldVault, "owed", affiliate1, 25e6);
+        _pauseSource();
+        CommissionVault target = _deployVault(true);
+        bytes32 key = keccak256("owed");
+        vm.mockCall(address(oldVault), abi.encodeCall(ICommissionVault.claimed, (key)), abi.encode(25e6 + 1));
+        vm.expectRevert(ICommissionVault.InvalidMigrationSource.selector);
+        _import(target, key);
+        assertEq(target.totalOwed(), 0);
+        assertEq(target.totalClaimed(), 0);
+        assertEq(target.requiredReserve(), 0);
+    }
+
+    function test_migration_rejectsFirstPageWithExistingBindingOrOverride() public {
+        oldVault.ownerRegisterCode("old", affiliate1);
+        _pauseSource();
+        CommissionVault target = _deployVault(true);
+        address token = address(new MockToken("TOKEN"));
+        target.setPayoutTokenAllowed(token, true);
+        target.ownerSetPayoutToken("future", token);
+        vm.expectRevert(ICommissionVault.InvalidMigrationSource.selector);
+        _import(target, keccak256("old"));
+        target.ownerSetPayoutToken("future", address(0));
+        target.ownerRegisterCode("new", affiliate2);
+        vm.expectRevert(ICommissionVault.InvalidMigrationSource.selector);
+        _import(target, keccak256("old"));
+    }
+
     function test_migration_requiresAllBalancesBindingsAndOverrides() public {
         _settle(oldVault, "owed", affiliate1, 25e6);
         oldVault.ownerRegisterCode("zero", affiliate2);
@@ -290,14 +320,17 @@ contract CommissionVaultMigrationSimulationTest is Test {
         hashes[0] = hashes[1] = keccak256("bound");
         vm.expectRevert(ICommissionVault.AlreadyKnown.selector);
         target.seedFromVault(oldVault, hashes);
-        assertEq(address(target.migrationSource()), address(0));
-        _import(target, keccak256("bound"));
-        assertEq(address(target.migrationSource()), address(oldVault));
+        assertEq(target.registeredCodeCount(), 0);
         CommissionVault other = _deployVault(false);
+        other.ownerRegisterCode("bound", affiliate2);
         vm.prank(guardian);
         other.pause();
+        bytes32[] memory firstPage = new bytes32[](1);
+        firstPage[0] = keccak256("bound");
+        target.seedFromVault(other, firstPage);
+        assertEq(target.payoutAddress(firstPage[0]), affiliate2);
         vm.expectRevert(ICommissionVault.InvalidMigrationSource.selector);
-        target.seedFromVault(other, hashes);
+        _import(target, keccak256("bound"));
         vm.expectRevert(ICommissionVault.InvalidMigrationSource.selector);
         target.seedClaimed(hashes, new uint256[](2), new address[](2));
     }
@@ -391,6 +424,8 @@ contract CommissionVaultMigrationSimulationTest is Test {
         address[] memory payouts = new address[](1);
         payouts[0] = affiliate1;
         first.seedClaimed(hashes, amounts, payouts);
+        assertEq(first.registeredCodeCount(), 1);
+        assertEq(first.totalOwed(), first.totalClaimed());
         first.ownerRegisterCode("unused", affiliate2);
         first.finalizeMigration();
         _settle(first, "paid", affiliate1, 108e6);
@@ -425,6 +460,8 @@ contract CommissionVaultMigrationSimulationTest is Test {
         oldVault.activateSettlement();
         _pauseSource();
         CommissionVault target = _deployVault(true);
+        _import(target, keccak256("owed"));
+        vm.expectRevert(ICommissionVault.AlreadyKnown.selector);
         _import(target, keccak256("owed"));
         usdc.mint(address(target), 100e6);
         target.finalizeMigration();

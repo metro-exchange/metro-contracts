@@ -242,6 +242,27 @@ contract CommissionVaultPayoutTokenTest is Test {
         assertEq(xMetroToken.balanceOf(affiliate1), 0);
     }
 
+    function test_countsTrackNewBindingsAndActiveOverridesOnly() public {
+        assertEq(vault.registeredCodeCount(), 3);
+        vm.prank(affiliate1);
+        vault.registerCode("self");
+        vm.prank(affiliate1);
+        vault.changePayoutAddress("self", affiliate2);
+        vault.ownerSetPayoutAddress("self", affiliate3);
+        vm.warp(block.timestamp + vault.payoutTimelock());
+        vault.activatePayoutChange("self");
+        assertEq(vault.registeredCodeCount(), 4);
+
+        vault.ownerSetPayoutToken("future", xMetro);
+        vault.ownerSetPayoutToken("future", other);
+        vault.setPayoutTokenAllowed(other, false);
+        vault.ownerRegisterCode("future", affiliate2);
+        assertEq(vault.registeredCodeCount(), 5);
+        assertEq(vault.payoutTokenOverrideCount(), 1);
+        vault.ownerSetPayoutToken("future", address(0));
+        assertEq(vault.payoutTokenOverrideCount(), 0);
+    }
+
     function testFuzz_conversionConservesSharesAndOtherReserves(uint256 extraA, uint256 extraB, uint256 sharePrice)
         public
     {
@@ -256,7 +277,9 @@ contract CommissionVaultPayoutTokenTest is Test {
         vault.ownerSetPayoutToken(CODE_A, xMetro);
         _prefer(affiliate2, CODE_B, xMetro);
         xMetroToken.setMetroPerShare(sharePrice);
-        _convert(xMetro, _codes(), a + b);
+        (uint256 usdcIn,) = vault.previewConversion(_codes(), xMetro);
+        assertEq(usdcIn, a + b);
+        _convert(xMetro, _codes(), usdcIn);
 
         uint256 shares = (a + b) * 1e12 / sharePrice;
         uint256 shareA = xMetroToken.balanceOf(affiliate1);
@@ -449,7 +472,6 @@ contract CommissionVaultPayoutTokenTest is Test {
     }
 
     function test_convertEligible_smallPositiveSharesSettleAfterRounding() public {
-        // Six shares split 1:3. The largest code gets the remainder.
         _settle("small", affiliate1, 0.5e6);
         _settle("large", affiliate2, 1.5e6);
         _prefer(affiliate1, "small", xMetro);
@@ -469,6 +491,65 @@ contract CommissionVaultPayoutTokenTest is Test {
     }
 
     // ── convertEligible: xMETRO ─────────────────────────────
+
+    function test_previewConversion_countsEachCodeOnceAndMatchesExecution() public {
+        _prefer(affiliate1, CODE_A, xMetro);
+        vault.ownerSetPayoutToken(CODE_B, xMetro);
+        _prefer(affiliate3, CODE_C, xMetro);
+        string[] memory codes = new string[](5);
+        codes[0] = CODE_A;
+        codes[1] = CODE_C;
+        codes[2] = CODE_A;
+        codes[3] = CODE_B;
+        codes[4] = "unknown";
+        (uint256 usdcIn, bool[] memory eligible) = vault.previewConversion(codes, xMetro);
+        assertEq(usdcIn, 160e6);
+        assertEq(eligible.length, codes.length);
+        assertTrue(eligible[0]);
+        assertFalse(eligible[1]);
+        assertFalse(eligible[2]);
+        assertTrue(eligible[3]);
+        assertFalse(eligible[4]);
+        assertEq(vault.totalClaimed(), 0);
+
+        _convert(xMetro, codes, usdcIn);
+        assertEq(xMetroToken.balanceOf(affiliate1), 100e18);
+        assertEq(xMetroToken.balanceOf(affiliate2), 60e18);
+        (usdcIn, eligible) = vault.previewConversion(codes, xMetro);
+        assertEq(usdcIn, 0);
+        for (uint256 i; i < eligible.length; i++) {
+            assertFalse(eligible[i]);
+        }
+    }
+
+    function test_previewConversion_validatesTokenPageAndPause() public {
+        vm.expectRevert(ICommissionVault.EmptyBatch.selector);
+        vault.previewConversion(new string[](0), xMetro);
+        string[] memory oversized = new string[](vault.MAX_BATCH_SIZE() + 1);
+        vm.expectRevert(ICommissionVault.BatchTooLarge.selector);
+        vault.previewConversion(oversized, xMetro);
+        vm.expectRevert(ICommissionVault.ZeroPayoutToken.selector);
+        vault.previewConversion(_codes(), address(0));
+        vault.setPayoutTokenAllowed(xMetro, false);
+        vm.expectRevert(ICommissionVault.PayoutTokenNotAllowed.selector);
+        vault.previewConversion(_codes(), xMetro);
+        vm.prank(guardian);
+        vault.pause();
+        vm.expectRevert(ICommissionVault.Paused.selector);
+        vault.previewConversion(_codes(), other);
+    }
+
+    function test_previewConversion_skipsRecoveryButExistingWalletCanStillClaim() public {
+        vault.ownerSetPayoutToken(CODE_A, xMetro);
+        vault.ownerSetPayoutAddress(CODE_A, affiliate3);
+        (uint256 usdcIn, bool[] memory eligible) = vault.previewConversion(_codes(), xMetro);
+        assertEq(usdcIn, 0);
+        assertFalse(eligible[0]);
+        _claimConverted(affiliate1, CODE_A, xMetro, 100e6);
+        assertEq(xMetroToken.balanceOf(affiliate1), 100e18);
+        assertEq(xMetroToken.balanceOf(affiliate3), 0);
+        assertEq(vault.requiredReserve(), 90e6);
+    }
 
     function test_convertEligible_xMetro_paysXMetroProRata() public {
         _optInAll(xMetro);
@@ -645,13 +726,21 @@ contract CommissionVaultPayoutTokenTest is Test {
         vault.ownerSetPayoutAddress("UNBOUND_PENDING", affiliate2);
         _claimConverted(affiliate1, CODE_A, xMetro, 100e6);
 
-        string[] memory codes = new string[](5);
+        _settle("VAULT", address(vault), 80e6);
+        vault.ownerSetPayoutToken("VAULT", xMetro);
+        string[] memory codes = new string[](6);
         codes[0] = CODE_A;
         codes[1] = CODE_B;
         codes[2] = CODE_C;
         codes[3] = "UNBOUND";
         codes[4] = "UNBOUND_PENDING";
-        _convert(xMetro, codes, 0);
+        codes[5] = "VAULT";
+        (uint256 usdcIn, bool[] memory eligible) = vault.previewConversion(codes, xMetro);
+        assertEq(usdcIn, 0);
+        for (uint256 i; i < eligible.length; i++) {
+            assertFalse(eligible[i]);
+        }
+        _convert(xMetro, codes, usdcIn);
 
         assertEq(usdc.balanceOf(address(executor)), 100e6);
         assertEq(vault.totalClaimed(), 100e6);
