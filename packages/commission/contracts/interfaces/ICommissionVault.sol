@@ -32,6 +32,7 @@ interface ICommissionVault {
     function migrationFinalized() external view returns (bool);
     function migrationRevision() external view returns (uint256);
     function paused() external view returns (bool);
+    function publicRegistrationEnabled() external view returns (bool);
     function registeredCodeCount() external view returns (uint256);
     function payoutTokenOverrideCount() external view returns (uint256);
     function settlementTimelock() external view returns (uint256);
@@ -86,6 +87,8 @@ interface ICommissionVault {
 
     // ── Owner ──────────────────────────────────────────────────
     function unpause() external;
+    /// @notice Opens or closes both registerCode overloads. New vaults start closed.
+    function setPublicRegistrationEnabled(bool enabled) external;
     function ownerSetPayoutAddress(string calldata code, address newPayout) external;
     function ownerRegisterCode(string calldata code, address payout) external;
     function ownerDistribute(string[] calldata codes) external;
@@ -138,6 +141,7 @@ interface ICommissionVault {
     error PendingSettlementExists();
     error PayoutTimelockTooShort();
     error Paused();
+    error PublicRegistrationDisabled();
     error NothingToClaim();
     error NotPendingOwner();
     error NotOwner();
@@ -192,9 +196,9 @@ interface ICommissionVault {
     event OwnershipTransferProposed(address indexed currentOwner, address indexed pendingOwner);
     event OwnershipTransferred(address indexed previousOwner, address indexed newOwner);
 
-    // Self-service on-chain code registration (ENG-2402)
-    // `payout` is the address the code is bound to — the custom payout when one is
-    // supplied to registerCode, otherwise the registering wallet. Not necessarily the sender.
+    // Code registration
+    event PublicRegistrationChanged(bool enabled);
+    // The payout wallet can differ from the sender, including for owner registrations.
     event CodeRegistered(bytes32 indexed codeHash, string code, address indexed payout);
 
     // Payout address changes

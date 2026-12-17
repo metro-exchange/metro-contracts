@@ -104,6 +104,7 @@ contract CommissionVaultMigrationSimulationTest is Test {
         payouts[0] = oldVault.payoutAddress(hA);
         payouts[1] = oldVault.payoutAddress(hB);
         newVault.seedClaimed(hashes, amounts, payouts);
+        newVault.setPublicRegistrationEnabled(true);
 
         assertEq(newVault.payoutAddress(hA), affiliate1);
         assertEq(newVault.payoutAddress(hB), affiliate2);
@@ -145,6 +146,7 @@ contract CommissionVaultMigrationSimulationTest is Test {
 
     function test_migration_cannotRegisterOrSettleWhileSeeding() public {
         CommissionVault target = _deployVault(true);
+        target.setPublicRegistrationEnabled(true);
         vm.prank(affiliate1);
         vm.expectRevert(ICommissionVault.MigrationNotFinalized.selector);
         target.registerCode("codeA");
@@ -181,6 +183,24 @@ contract CommissionVaultMigrationSimulationTest is Test {
     function _pauseSource() private {
         vm.prank(guardian);
         oldVault.pause();
+    }
+
+    function test_migration_copiesRegistrationsButKeepsTargetClosed() public {
+        oldVault.setPublicRegistrationEnabled(true);
+        vm.prank(affiliate1);
+        oldVault.registerCode("existing");
+        _pauseSource();
+
+        CommissionVault target = _deployVault(true);
+        _import(target, keccak256("existing"));
+        target.finalizeMigration();
+        assertEq(target.payoutAddress(keccak256("existing")), affiliate1);
+        assertFalse(target.publicRegistrationEnabled());
+        vm.prank(affiliate2);
+        vm.expectRevert(ICommissionVault.PublicRegistrationDisabled.selector);
+        target.registerCode("new");
+        target.ownerRegisterCode("new", affiliate2);
+        assertEq(target.payoutAddress(keccak256("new")), affiliate2);
     }
 
     function test_migration_requiresFrozenSourceAndResolvedRecovery() public {
@@ -466,6 +486,7 @@ contract CommissionVaultMigrationSimulationTest is Test {
         usdc.mint(address(target), 100e6);
         target.finalizeMigration();
         assertEq(target.requiredReserve(), 100e6);
+        target.setPublicRegistrationEnabled(true);
         vm.prank(affiliate2);
         vm.expectRevert(ICommissionVault.CodeHasValue.selector);
         target.registerCode("owed");

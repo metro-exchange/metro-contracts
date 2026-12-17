@@ -506,6 +506,7 @@ deploy_system() {
   expect "CommissionVault.swapExecutor" "$(call "$vault" "swapExecutor()(address)")" "$swap_executor"
   expect "CommissionVault.xMetro" "$(call "$vault" "xMetro()(address)")" "$xmetro"
   expect "CommissionVault.payoutTokenAllowed" "$(call "$vault" "payoutTokenAllowed(address)(bool)" "$xmetro")" true
+  expect "CommissionVault.publicRegistrationEnabled" "$(call "$vault" "publicRegistrationEnabled()(bool)")" false
   local artifact="$WORK/xmetro/out-deploy/xMETRO.sol/xMETRO.json"
   expect "xMETRO runtime code" "$(mask_immutables "$(cast code "$xmetro" --rpc-url "$RPC_URL")" "$artifact")" \
     "$(mask_immutables "$(jq -r .deployedBytecode.object "$artifact")" "$artifact")"

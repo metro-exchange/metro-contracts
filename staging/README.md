@@ -92,7 +92,7 @@ The staging vault uses the shared SwapExecutor to buy METRO and stake it for xME
 3. Deploys RateLimitedForwarder with `cast send --create`. The production script `DeployRateLimitedForwarder.s.sol` requires a Safe owner, and the staging owner is a plain wallet.
 4. Sends the owner batch that `DeployMetroDistributor` prints: binds the vault, the distributor, the forwarder and xMETRO, then unpauses the forwarder.
 5. Staging-only steps: grants the new adapter the Maple mock lender permission, seeds the METRO/USDC pool (the owner is a METRO minter only for that mint), and funds the forwarder with TestUSDC.
-6. Checks every binding and that xMETRO's runtime code matches the short-timer build.
+6. Checks the bindings, confirms that [public code registration](../packages/commission/README.md#partner-registration) starts closed on the new vault and verifies that xMETRO's runtime code matches the short-timer build.
 
 MetroDistributorV1 swaps through a deployed SwapExecutor. The executor gets both routers from `deployments/staging.json` (`external.uniswapV2Router`, `external.oneInchRouter`) and the owner batch whitelists the distributor on it. Staging buybacks use dexType 0 against the METRO/USDC V2 pair; 1inch has no route for TestUSDC and staging METRO.
 

@@ -39,6 +39,7 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
     address public pendingOwner;
     address public distributor;
     bool public paused;
+    bool public publicRegistrationEnabled;
 
     // Split entitlement storage (HARD requirement: settlement writes ONLY the
     // amount, payout changes write ONLY the address — they must never clobber).
@@ -297,7 +298,7 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
         emit PayoutTokenSet(codeHash, token);
     }
 
-    // ── Payout address changes ──
+    // ── Code registration ──
 
     /// @inheritdoc ICommissionVault
     function registerCode(string calldata code) external {
@@ -311,6 +312,7 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
 
     function _registerCode(string calldata code, address payout) private {
         if (paused) revert Paused();
+        if (!publicRegistrationEnabled) revert PublicRegistrationDisabled();
         bytes32 codeHash = keccak256(bytes(code));
         if (payoutAddress[codeHash] != address(0)) revert AlreadyRegistered();
         if (!migrationFinalized) revert MigrationNotFinalized();
@@ -319,6 +321,8 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
         _bindPayout(codeHash, payout);
         emit CodeRegistered(codeHash, code, payout);
     }
+
+    // ── Payout address changes ──
 
     /// @inheritdoc ICommissionVault
     function changePayoutAddress(string calldata code, address newPayout) external whenLive {
@@ -456,6 +460,12 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
         if (paused) migrationRevision++;
         paused = false;
         emit PauseChanged(false);
+    }
+
+    /// @inheritdoc ICommissionVault
+    function setPublicRegistrationEnabled(bool enabled) external onlyOwner {
+        publicRegistrationEnabled = enabled;
+        emit PublicRegistrationChanged(enabled);
     }
 
     /// @inheritdoc ICommissionVault

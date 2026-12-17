@@ -244,6 +244,7 @@ contract CommissionVaultPayoutTokenTest is Test {
 
     function test_countsTrackNewBindingsAndActiveOverridesOnly() public {
         assertEq(vault.registeredCodeCount(), 3);
+        vault.setPublicRegistrationEnabled(true);
         vm.prank(affiliate1);
         vault.registerCode("self");
         vm.prank(affiliate1);

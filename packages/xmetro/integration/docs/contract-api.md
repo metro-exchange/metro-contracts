@@ -116,6 +116,12 @@ The owner Safe then sends, in order:
 
 For xMETRO commission payouts, also authorize the vault on the executor and configure its staking address and token permissions. See [payout setup and keeper calls](../../../commission/README.md#payout-tokens). A USDC-only vault can skip these steps.
 
+## Commission code registration
+
+New vaults start with [partner registration](../../../commission/README.md#partner-registration) restricted to the vault owner. The owner calls `ownerRegisterCode(code, payout)` for each partner. Use the `payout` in `CodeRegistered` to identify the partner wallet. The transaction sender may be the owner.
+
+Offer public code creation only when `publicRegistrationEnabled()` and `migrationFinalized()` are true and `paused()` is false. Refresh the setting on `PublicRegistrationChanged`. Keep claims and payout settings available when only registration is closed. The Base staging vault deployed from `226639f` predates this switch and requires a replacement to enforce it on-chain.
+
 ## Exit forfeiture recipient
 
 Call `setForfeitureRecipient(newRecipient)` on Core from its current owner, with zero ETH value. A pending owner must first accept ownership. A zero destination reverts with `InvalidAddress`; an unauthorized caller reverts with `OwnableUnauthorizedAccount(caller)`. The setter changes only the address and emits `ForfeitureRecipientUpdated(oldRecipient,newRecipient)` with both addresses indexed. Construction emits the same event with an old address of zero. Setting the current address again is allowed and emits an event; pausing is not required.

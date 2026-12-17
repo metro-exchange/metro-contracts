@@ -55,17 +55,23 @@ Compiler: solc 0.8.26, optimizer on, 200 runs (see `foundry.toml`).
 
 | Role | Set at | Powers |
 |---|---|---|
-| **owner** | `msg.sender` at deploy | Admin config, unpause, owner-recovery of payout addresses (timelocked), `ownerRegisterCode` break-glass binding, migration functions, `rescueToken` (full balance, emergency withdrawal), two-step ownership transfer. Intended to be a multisig. |
+| **owner** | `msg.sender` at deploy | Assign partner codes, open or close public registration, configure and unpause the vault, recover payout addresses after a timelock, migrate, withdraw emergency funds with `rescueToken` and transfer ownership in two steps. Intended to be a multisig. |
 | **operator** | constructor | `proposeSettlement`, `processIncoming`, `distributeEligible`, `convertEligible`. A hot key run by the off-chain keeper. |
 | **guardian** | constructor | `pause`, `cancelSettlement`, `cancelPayoutChange`, `distributeEligible`. A fast-reacting safety key. |
-| **affiliate** | on-chain, per code | `claim`, `claimConverted`, `registerCode`, `setPayoutToken` and `changePayoutAddress` for their own code. |
-| **anyone** | permissionless | `activateSettlement`, `activatePayoutChange` once the timelock has elapsed. |
+| **affiliate** | on-chain, per code | `claim`, `claimConverted`, `setPayoutToken` and `changePayoutAddress` from the code's payout wallet. |
+| **anyone** | permissionless | `registerCode` when public registration is open. `activateSettlement` and `activatePayoutChange` once the relevant timelock has elapsed. |
+
+### Partner registration
+
+New vaults start with `publicRegistrationEnabled() == false`. The owner can assign an unbound code to a partner with `ownerRegisterCode(code, payout)`. The partner controls that code from the payout wallet. An owner changing an existing payout must use the timelocked `ownerSetPayoutAddress` flow.
+
+Only the owner can call `setPublicRegistrationEnabled(true)` to open registration or `setPublicRegistrationEnabled(false)` to close it. Each call emits `PublicRegistrationChanged(enabled)`. Closing blocks both `registerCode(code)` and `registerCode(code, payout)` with `PublicRegistrationDisabled`. It leaves existing codes, payout changes, settlement, claims and automatic payouts active. The guardian's global pause and the migration checks still apply when registration is open.
 
 ### Design invariants
 
 - **Entitlement is a running cumulative total, never a delta.** `proposeSettlement` sets `cumulativeAmount[code]` to a new absolute value that must be greater than or equal to the current one. Claims track `claimed[code]` cumulatively, and the claimable amount is `cumulative - claimed`. This makes settlement idempotent and re-org tolerant.
 - **Address and earnings are stored in separate maps and never clobber each other.** Settlement writes only the amount, never an address. Payout changes write only the address. This decouples who gets paid from how much is owed, so a payout-address change can never move or reset an entitlement.
-- **Binding is register-only; settlement never binds a payout.** A code's payout address is set only by its affiliate (`registerCode`), or, as a break-glass, by the owner (`ownerRegisterCode`). Settlement moves `cumulativeAmount` and nothing else, so it can never bind or redirect a payout. Self-service `registerCode` is refused for any code with a pending settlement (`SettlementPending`) or an already-settled balance (`CodeHasValue`); the two guards close the full proposed-and-activated window, so a public code cannot be squatted out from under its legitimate owner before it is bound. `ownerRegisterCode` is intentionally unguarded against those two conditions because settlement never touches the payout, so the owner can always recover an unbound code.
+- **Settlement cannot assign or redirect a payout.** Public registration rejects a pending settlement (`SettlementPending`) or an existing cumulative balance (`CodeHasValue`). The owner can still assign an unbound code in either case. Neither registration path can replace an existing payout.
 - **Two independent timelocks.** `settlementTimelock` gates settlement activation; `payoutTimelock` gates owner-initiated payout-address recovery. They are deliberately separate clocks.
 - **Reserve accounting.** `requiredReserve() = totalOwed + _pendingIncrease - totalClaimed`. Fully paid imports increase both totals equally. The reserve covers proposed settlements and active claims. `processIncoming` forwards only the surplus to the distributor. The owner remains trusted. Its emergency `rescueToken` can move the entire balance, including reserved USDC.
 - **Self-service payout changes are instant and not timelocked.** A compromised affiliate key can already drain via `claim()`, so delaying a self-service `changePayoutAddress` (sent from the current payout address) buys nothing. The timelocked path (`ownerSetPayoutAddress`) exists only for owner recovery of a lost key, and reuses the same pending slot so the guardian can veto it.
@@ -131,6 +137,8 @@ Deploy the target with `IS_MIGRATION_TARGET=true` and the same USDC. While impor
 4. Use the paused source owner's `rescueToken(usdc, target, amount)` to send the reserve and fund any shortfall. `migrateBalance` uses `transferFrom` and only works with a prior allowance. This vault has no general approval method. Verify `requiredTopUp() == 0`. Finalization checks the source, totals, counts and funding.
 
 #### Finish either migration
+
+The target starts with public registration closed, even if the source was open. Migration copies partner bindings. It does not copy the registration setting. Verify `publicRegistrationEnabled()` after cutover and only open registration when ready.
 
 Call `finalizeMigration()` once, then verify the target is unpaused. Set the distributor's `setCommissionVault(target)` and verify its split. Repoint only forwarders that paid the old vault directly. Revoke the old executor caller permission, leave the old vault paused, reconcile residual USDC and switch the keeper, indexer and UI to the new address. Verify a new settlement pays only the increment.
 

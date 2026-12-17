@@ -867,6 +867,7 @@ contract CommissionVaultTest is Test {
         payouts[0] = affiliate1;
         v2.seedClaimed(hashes, amounts, payouts);
         v2.finalizeMigration();
+        v2.setPublicRegistrationEnabled(true);
 
         vm.prank(affiliate2);
         vm.expectRevert(ICommissionVault.AlreadyRegistered.selector);
@@ -1125,7 +1126,68 @@ contract CommissionVaultTest is Test {
 
     // ── registerCode ────────────────────────────────────────
 
+    function _assertPublicRegistrationClosed() private {
+        assertFalse(vault.publicRegistrationEnabled());
+        vm.startPrank(affiliate1);
+        vm.expectRevert(ICommissionVault.PublicRegistrationDisabled.selector);
+        vault.registerCode("partner");
+        vm.expectRevert(ICommissionVault.PublicRegistrationDisabled.selector);
+        vault.registerCode("partner", affiliate2);
+        vm.stopPrank();
+    }
+
+    function test_publicRegistration_closedByDefault() public {
+        _assertPublicRegistrationClosed();
+        assertEq(vault.registeredCodeCount(), 0);
+        vault.ownerRegisterCode("partner", affiliate2);
+        assertEq(vault.payoutAddress(keccak256("partner")), affiliate2);
+    }
+
+    function test_publicRegistration_onlyOwnerCanChangeIt() public {
+        vm.prank(operator);
+        vm.expectRevert(ICommissionVault.NotOwner.selector);
+        vault.setPublicRegistrationEnabled(true);
+
+        vault.setPublicRegistrationEnabled(true);
+        vm.prank(guardian);
+        vm.expectRevert(ICommissionVault.NotOwner.selector);
+        vault.setPublicRegistrationEnabled(false);
+    }
+
+    function test_publicRegistration_ownerCanOpenCloseAndReopen() public {
+        vm.expectEmit(false, false, false, true);
+        emit ICommissionVault.PublicRegistrationChanged(true);
+        vault.setPublicRegistrationEnabled(true);
+        assertTrue(vault.publicRegistrationEnabled());
+
+        vm.expectEmit(false, false, false, true);
+        emit ICommissionVault.PublicRegistrationChanged(false);
+        vault.setPublicRegistrationEnabled(false);
+        _assertPublicRegistrationClosed();
+
+        vault.setPublicRegistrationEnabled(true);
+        vm.prank(affiliate1);
+        vault.registerCode("partner", affiliate2);
+        assertEq(vault.payoutAddress(keccak256("partner")), affiliate2);
+    }
+
+    function test_publicRegistration_closingKeepsExistingCodesLive() public {
+        vault.setPublicRegistrationEnabled(true);
+        vm.prank(affiliate1);
+        vault.registerCode("existing");
+        vault.setPublicRegistrationEnabled(false);
+
+        vm.prank(affiliate1);
+        vault.changePayoutAddress("existing", affiliate2);
+        _singleSettlement("existing", affiliate2, 10e6);
+        usdc.mint(address(vault), 10e6);
+        vm.prank(affiliate2);
+        vault.claim("existing");
+        assertEq(usdc.balanceOf(affiliate2), 10e6);
+    }
+
     function test_registerCode_bindsPayoutToSender() public {
+        vault.setPublicRegistrationEnabled(true);
         vm.prank(affiliate1);
         vault.registerCode("mycode");
 
@@ -1133,6 +1195,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_registerCode_emitsEvent() public {
+        vault.setPublicRegistrationEnabled(true);
         bytes32 codeHash = keccak256(bytes("mycode"));
         vm.expectEmit(true, true, false, true);
         emit ICommissionVault.CodeRegistered(codeHash, "mycode", affiliate1);
@@ -1142,6 +1205,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_registerCode_revertsIfAlreadyRegistered() public {
+        vault.setPublicRegistrationEnabled(true);
         vm.prank(affiliate1);
         vault.registerCode("mycode");
 
@@ -1151,6 +1215,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_registerCode_revertsIfAlreadyBoundBySettlement() public {
+        vault.setPublicRegistrationEnabled(true);
         _singleSettlement("settled", affiliate1, 10e6);
 
         vm.prank(affiliate2);
@@ -1159,6 +1224,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_registerCode_revertsWhenPaused() public {
+        vault.setPublicRegistrationEnabled(true);
         vm.prank(guardian);
         vault.pause();
 
@@ -1168,6 +1234,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_registerCode_revertsWhilePendingSettlement() public {
+        vault.setPublicRegistrationEnabled(true);
         // A settlement is proposed for a code nobody bound yet. Until it activates,
         // cumulativeAmount is still 0, so the "Code has value" guard alone would let a
         // front-runner self-register and steal the pending value. The pending guard
@@ -1189,6 +1256,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_registerCode_thenChangePayoutWorksImmediately() public {
+        vault.setPublicRegistrationEnabled(true);
         vm.prank(affiliate1);
         vault.registerCode("mycode");
 
@@ -1199,6 +1267,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_registerCode_settlementDoesNotRebindSelfRegistration() public {
+        vault.setPublicRegistrationEnabled(true);
         vm.prank(affiliate1);
         vault.registerCode("mycode");
 
@@ -1210,6 +1279,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_registerCode_thenClaimWorksAfterSettlement() public {
+        vault.setPublicRegistrationEnabled(true);
         vm.prank(affiliate1);
         vault.registerCode("mycode");
 
@@ -1226,6 +1296,7 @@ contract CommissionVaultTest is Test {
     // ── registerCode with custom payout ─────────────────────
 
     function test_registerCode_customPayout_bindsToGivenAddress() public {
+        vault.setPublicRegistrationEnabled(true);
         vm.prank(affiliate1);
         vault.registerCode("mycode", affiliate2);
 
@@ -1234,6 +1305,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_registerCode_customPayout_zeroFallsBackToSender() public {
+        vault.setPublicRegistrationEnabled(true);
         vm.prank(affiliate1);
         vault.registerCode("mycode", address(0));
 
@@ -1241,6 +1313,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_registerCode_customPayout_emitsBoundPayout() public {
+        vault.setPublicRegistrationEnabled(true);
         bytes32 codeHash = keccak256(bytes("mycode"));
         // Event's address field carries the BOUND payout (affiliate2), not the sender.
         vm.expectEmit(true, true, false, true);
@@ -1251,6 +1324,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_registerCode_customPayout_revertsIfAlreadyRegistered() public {
+        vault.setPublicRegistrationEnabled(true);
         vm.prank(affiliate1);
         vault.registerCode("mycode", affiliate2);
 
@@ -1260,6 +1334,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_registerCode_customPayout_revertsWhenPaused() public {
+        vault.setPublicRegistrationEnabled(true);
         vm.prank(guardian);
         vault.pause();
 
@@ -1269,6 +1344,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_registerCode_customPayout_onlyThatAddressCanClaim() public {
+        vault.setPublicRegistrationEnabled(true);
         vm.prank(affiliate1);
         vault.registerCode("mycode", affiliate2);
 
@@ -1285,6 +1361,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_registerCode_customPayout_settlementDoesNotRebind() public {
+        vault.setPublicRegistrationEnabled(true);
         vm.prank(affiliate1);
         vault.registerCode("mycode", affiliate2);
 
@@ -1295,6 +1372,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_registerCode_customPayout_ownerRecoveryRepoints() public {
+        vault.setPublicRegistrationEnabled(true);
         vm.prank(affiliate1);
         vault.registerCode("mycode", affiliate2);
 
@@ -1307,6 +1385,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_registerCode_zeroFallback_emitsSender() public {
+        vault.setPublicRegistrationEnabled(true);
         bytes32 codeHash = keccak256(bytes("mycode"));
         // The zero-address fallback path must emit the sender as the bound payout.
         vm.expectEmit(true, true, false, true);
@@ -1317,6 +1396,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_registerCode_customPayout_onlyPayoutCanChangeAddress() public {
+        vault.setPublicRegistrationEnabled(true);
         vm.prank(affiliate1);
         vault.registerCode("mycode", affiliate2);
 
@@ -1332,6 +1412,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_registerCode_revertsWhenValueBearingUnbound() public {
+        vault.setPublicRegistrationEnabled(true);
         bytes32 codeHash = keccak256(bytes("squatted"));
         _craftUnboundValueBearingCode(codeHash, 100e6);
         assertEq(vault.cumulativeAmount(codeHash), 100e6);
@@ -1347,6 +1428,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_settlement_cannotRebindRegisteredPayout() public {
+        vault.setPublicRegistrationEnabled(true);
         // Whoever registers a code on-chain owns its payout; a settlement cannot move
         // it. (Off-chain, a code can only earn once it is registered, so the legit
         // owner always binds before there is anything to claim.)
@@ -1379,6 +1461,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_activateSettlement_ignoresProposedAddress() public {
+        vault.setPublicRegistrationEnabled(true);
         vm.prank(affiliate1);
         vault.registerCode("mycode");
 
@@ -1397,6 +1480,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_activateSettlement_preservesRotation() public {
+        vault.setPublicRegistrationEnabled(true);
         vm.prank(affiliate1);
         vault.registerCode("mycode");
 
@@ -1418,6 +1502,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_activateSettlement_preservesOwnerRecovery() public {
+        vault.setPublicRegistrationEnabled(true);
         vm.prank(affiliate1);
         vault.registerCode("mycode");
 
@@ -1444,6 +1529,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_activateSettlement_followsRecoveryThenRotation() public {
+        vault.setPublicRegistrationEnabled(true);
         vm.prank(affiliate1);
         vault.registerCode("mycode");
 
@@ -1480,6 +1566,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_ownerRegisterCode_revertsWhenAlreadyBound() public {
+        vault.setPublicRegistrationEnabled(true);
         vm.prank(affiliate1);
         vault.registerCode("c");
 
