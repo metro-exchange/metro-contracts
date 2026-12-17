@@ -120,7 +120,9 @@ For xMETRO commission payouts, also authorize the vault on the executor and conf
 
 New vaults start with [partner registration](../../../commission/README.md#partner-registration) restricted to the vault owner. The owner calls `ownerRegisterCode(code, payout)` for each partner. Use the `payout` in `CodeRegistered` to identify the partner wallet. The transaction sender may be the owner.
 
-Offer public code creation only when `publicRegistrationEnabled()` and `migrationFinalized()` are true and `paused()` is false. Refresh the setting on `PublicRegistrationChanged`. Keep claims and payout settings available when only registration is closed. The Base staging vault deployed from `226639f` predates this switch and requires a replacement to enforce it on-chain.
+Offer public code creation only when `publicRegistrationEnabled()` and `migrationFinalized()` are true and `paused()` is false. Refresh the setting on `PublicRegistrationChanged`. Keep claims and payout settings available when only registration is closed. The [Base staging vault](../../../../deployments/staging.json) supports the switch. Read it from the active vault. The retired vault from `226639f` lacks this getter.
+
+For imported codes, match `CodeMigrated` to the source vault and code hash. Keep the original code text and payout history. The imported cumulative and claimed amounts are starting balances. Only the difference is outstanding.
 
 ## Exit forfeiture recipient
 
