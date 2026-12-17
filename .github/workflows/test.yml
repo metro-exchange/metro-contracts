@@ -115,6 +115,10 @@ jobs:
       - name: Run Core tests
         run: FOUNDRY_PROFILE=core forge test -vv
 
+      - name: Check staging vault executor replacement on local Anvil
+        working-directory: staging
+        run: bash test/VaultExecutor.sh
+
       - name: Run Adapter tests
         run: FOUNDRY_PROFILE=adapter forge test -vv
 
@@ -189,11 +193,8 @@ jobs:
       - name: Build
         run: forge build --sizes
 
-      - name: Check CommissionVault test sources and ABI
+      - name: Check CommissionVault ABI
         run: |
-          for source in CommissionVault.sol interfaces/ICommissionVault.sol interfaces/IXMetroStaking.sol; do
-            cmp "contracts/$source" "../xmetro/test/fork-v2/mainnet/vendor/$source"
-          done
           diff <(forge inspect CommissionVault abi --json | jq -S .) \
             <(jq -S . ../xmetro/integration/abi/CommissionVault.json)
 

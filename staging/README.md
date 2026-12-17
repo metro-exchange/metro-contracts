@@ -98,14 +98,22 @@ MetroDistributorV1 swaps through a deployed SwapExecutor. The executor gets both
 
 ### What a distributor deploy does
 
-It replaces MetroDistributorV1 and leaves the rest of the system in place, so stakes, the migration window and the funded forwarder carry over. Use it when only the distributor or `packages/swap` changed.
+It replaces MetroDistributorV1 and its SwapExecutor. Stakes, the migration window and the funded forwarder carry over. Use it when only the distributor or `packages/swap` changed.
 
 1. Runs `DeploySwapExecutor.s.sol` and `DeployMetroDistributor.s.sol` (V1) against the current xMETRO, CommissionVault and RateLimitedForwarder from `deployments/staging.json`.
-2. Sends the owner batch: `CommissionVault.setDistributor`, `distributor.setCommissionVault`, `xMETRO.setRewardDistributor`, `forwarder.setRecipient` and `SwapExecutor.setCaller`.
-3. Moves any TestUSDC left on the old distributor to the new one.
-4. Checks every binding, then replaces `system.contracts.MetroDistributorV1` and `system.contracts.SwapExecutor` in `deployments/staging.json`. Each of the two carries its own `sourceCommit`, because `system.sourceCommit` still describes the other contracts. The old addresses go to `retired.distributor-<date>`.
+2. Connects the new distributor to the vault, xMETRO, forwarder and new executor.
+3. If the vault shared the old executor, moves it to the new one with the same caller permission and staking token. The script verifies the new binding before revoking the vault's old permission. It leaves separate and disabled executors, payout settings and registration unchanged.
+4. Moves any TestUSDC left on the old distributor to the new one.
+5. Checks every binding, then replaces `system.contracts.MetroDistributorV1` and `system.contracts.SwapExecutor` in `deployments/staging.json`. Each of the two carries its own `sourceCommit`, because `system.sourceCommit` still describes the other contracts. The old addresses go to `retired.distributor-<date>`.
 
 Afterwards update the MetroDistributorV1 address and deploy block in the metro repo files listed below, and add the SwapExecutor where the app needs it.
+
+To test executor replacement locally without a Base RPC, run these commands from the repository root.
+
+```bash
+(cd packages/xmetro && FOUNDRY_PROFILE=core forge build)
+bash staging/test/VaultExecutor.sh
+```
 
 ### After a system deploy
 

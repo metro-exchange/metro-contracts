@@ -2,13 +2,13 @@
 pragma solidity 0.8.38;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {CommissionVault} from "@metro/commission/CommissionVault.sol";
+import {ICommissionVault} from "@metro/commission/interfaces/ICommissionVault.sol";
 import {SwapExecutor} from "@metro/swap/src/SwapExecutor.sol";
 import {SwapData} from "@metro/swap/test/SwapData.sol";
 import {MetroDistributorBase} from "../../../src/MetroDistributorBase.sol";
 import {MetroDistributorV1} from "../../../src/MetroDistributorV1.sol";
 import {MainnetForkBase, IUniswapV2RouterMainnet} from "./MainnetForkBase.sol";
-import {CommissionVault} from "./vendor/CommissionVault.sol";
-import {ICommissionVault} from "./vendor/interfaces/ICommissionVault.sol";
 
 contract CommissionPayoutMainnetTest is MainnetForkBase {
     address private affiliate = makeAddr("affiliate");

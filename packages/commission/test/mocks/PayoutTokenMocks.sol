@@ -60,9 +60,8 @@ contract FakeXMetro is ERC20 {
 }
 
 /// @notice Stand-in for packages/swap SwapExecutor, which needs via_ir and so cannot be compiled in this package.
-/// The real executor is exercised with the vault in packages/xmetro/test/core/CommissionVaultConversion.integration.t.sol.
 contract MockSwapExecutor is ISwapExecutor {
-    uint256 public outPerIn = 1e12;
+    uint256 private outPerIn = 1e12;
     bool private deliverShort;
     bool private underspend;
     address private reenterTarget;

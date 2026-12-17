@@ -3,15 +3,14 @@ pragma solidity 0.8.38;
 
 import {Test} from "forge-std/Test.sol";
 
+import {CommissionVault} from "@metro/commission/CommissionVault.sol";
+import {ICommissionVault} from "@metro/commission/interfaces/ICommissionVault.sol";
 import {SwapExecutor} from "@metro/swap/src/SwapExecutor.sol";
 import {SwapData} from "@metro/swap/test/SwapData.sol";
 import {MockUniswapV2Router} from "@metro/swap/test/mocks/MockUniswapV2Router.sol";
 import {xMETRO} from "../../src/xMETRO.sol";
-import {ICommissionVault} from "../fork-v2/mainnet/vendor/interfaces/ICommissionVault.sol";
-import {CommissionVault} from "../fork-v2/mainnet/vendor/CommissionVault.sol";
 import {CoreFlowToken} from "./XMetroCore.adapter.t.sol";
 
-/// @notice CommissionVault payouts through the real SwapExecutor into the real xMETRO.
 contract CommissionVaultConversionIntegrationTest is Test {
     CoreFlowToken metro;
     CoreFlowToken usdc;
@@ -30,11 +29,9 @@ contract CommissionVaultConversionIntegrationTest is Test {
         usdc = new CoreFlowToken("USD Coin", "USDC", 6);
         output = new CoreFlowToken("Output", "OUT", 18);
         core = xMETRO(
-            _create(
-                abi.encodePacked(
-                    vm.getCode("xMETRO.sol:xMETRO"),
-                    abi.encode(address(this), address(metro), address(usdc), makeAddr("forfeiture"), 20_000)
-                )
+            deployCode(
+                "xMETRO.sol:xMETRO",
+                abi.encode(address(this), address(metro), address(usdc), makeAddr("forfeiture"), 20_000)
             )
         );
         vault = new CommissionVault(
@@ -189,11 +186,5 @@ contract CommissionVaultConversionIntegrationTest is Test {
         assertEq(usdc.allowance(address(vault), address(executor)), 0);
         assertEq(usdc.balanceOf(address(executor)), 0);
         assertEq(metro.balanceOf(address(executor)), 0);
-    }
-
-    function _create(bytes memory initCode) private returns (address deployed) {
-        assembly ("memory-safe") {
-            deployed := create(0, add(initCode, 32), mload(initCode))
-        }
     }
 }

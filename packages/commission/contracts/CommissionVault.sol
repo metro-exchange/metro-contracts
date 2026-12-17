@@ -101,7 +101,8 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
     }
 
     modifier whenLive() {
-        _requireLive();
+        _requireUnpaused();
+        _requireMigrationFinalized();
         _;
     }
 
@@ -114,8 +115,11 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
         if (msg.sender != owner) revert NotOwner();
     }
 
-    function _requireLive() private view {
+    function _requireUnpaused() private view {
         if (paused) revert Paused();
+    }
+
+    function _requireMigrationFinalized() private view {
         if (!migrationFinalized) revert MigrationNotFinalized();
     }
 
@@ -287,10 +291,8 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
     /// @inheritdoc ICommissionVault
     function setPayoutToken(string calldata code, address token) external whenLive {
         bytes32 codeHash = keccak256(bytes(code));
-        address current = payoutAddress[codeHash];
-        if (current == address(0)) revert CodeNotOnChain();
-        if (msg.sender != current) revert WrongSender();
-        if (pendingPayoutChange[codeHash].effectiveAt != 0) revert ChangePending();
+        _requirePayoutOwner(codeHash);
+        _requireNoPendingPayoutChange(codeHash);
         _requireSelectable(token);
 
         payoutTokenPreference[codeHash] = token;
@@ -311,11 +313,11 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
     }
 
     function _registerCode(string calldata code, address payout) private {
-        if (paused) revert Paused();
+        _requireUnpaused();
         if (!publicRegistrationEnabled) revert PublicRegistrationDisabled();
         bytes32 codeHash = keccak256(bytes(code));
         if (payoutAddress[codeHash] != address(0)) revert AlreadyRegistered();
-        if (!migrationFinalized) revert MigrationNotFinalized();
+        _requireMigrationFinalized();
         if (_pendingInBatch[codeHash]) revert SettlementPending();
         if (cumulativeAmount[codeHash] != 0) revert CodeHasValue();
         _bindPayout(codeHash, payout);
@@ -326,19 +328,11 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
 
     /// @inheritdoc ICommissionVault
     function changePayoutAddress(string calldata code, address newPayout) external whenLive {
-        // Self-service, instant: the affiliate moves their own code's payout to a
-        // new wallet in one tx, sent from the CURRENT payout address. No timelock — a
-        // compromised key can already drain via claim(), so a delay here buys
-        // nothing; the affiliate owns their wallet security. Owner-recovery
-        // (ownerSetPayoutAddress, timelocked) remains for the lost-key case, so a
-        // change is blocked while a recovery is pending on the shared slot.
         bytes32 codeHash = keccak256(bytes(code));
-        address current = payoutAddress[codeHash];
-        if (!(current != address(0))) revert CodeNotOnChain();
-        if (!(msg.sender == current)) revert WrongSender();
-        if (!(newPayout != address(0))) revert ZeroAddress();
-        if (!(newPayout != current)) revert SameAddress();
-        if (!(pendingPayoutChange[codeHash].effectiveAt == 0)) revert ChangePending();
+        address current = _requirePayoutOwner(codeHash);
+        if (newPayout == address(0)) revert ZeroAddress();
+        if (newPayout == current) revert SameAddress();
+        _requireNoPendingPayoutChange(codeHash);
 
         payoutAddress[codeHash] = newPayout;
 
@@ -733,6 +727,16 @@ contract CommissionVault is ICommissionVault, ReentrancyGuardTransient {
     }
 
     // ── Internal ──────────────────────────────────────────────
+
+    function _requirePayoutOwner(bytes32 codeHash) private view returns (address current) {
+        current = payoutAddress[codeHash];
+        if (current == address(0)) revert CodeNotOnChain();
+        if (msg.sender != current) revert WrongSender();
+    }
+
+    function _requireNoPendingPayoutChange(bytes32 codeHash) private view {
+        if (pendingPayoutChange[codeHash].effectiveAt != 0) revert ChangePending();
+    }
 
     function _requireSelectable(address token) private view {
         if (token != address(0) && !payoutTokenAllowed[token]) revert PayoutTokenNotAllowed();

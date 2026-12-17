@@ -19,9 +19,7 @@ contract MockUSDC is ERC20 {
     }
 }
 
-contract CommissionVaultTest is Test {
-    using stdStorage for StdStorage;
-
+abstract contract CommissionVaultFixture is Test {
     CommissionVault public vault;
     MockUSDC public usdc;
 
@@ -39,7 +37,7 @@ contract CommissionVaultTest is Test {
     uint256 constant TIMELOCK = 24 hours;
     uint256 constant PAYOUT_TIMELOCK = 24 hours;
 
-    function setUp() public {
+    function setUp() public virtual {
         usdc = new MockUSDC();
         vault = new CommissionVault(
             address(usdc),
@@ -56,7 +54,7 @@ contract CommissionVaultTest is Test {
 
     // ── Helpers ─────────────────────────────────────────────
 
-    function _newMigrationVault() private returns (CommissionVault) {
+    function _newMigrationVault() internal returns (CommissionVault) {
         return new CommissionVault(
             address(usdc),
             distributor,
@@ -70,7 +68,7 @@ contract CommissionVaultTest is Test {
         );
     }
 
-    function _seedPaidCode() private returns (CommissionVault target) {
+    function _seedPaidCode() internal returns (CommissionVault target) {
         target = _newMigrationVault();
         bytes32[] memory hashes = new bytes32[](1);
         hashes[0] = keccak256("CODE_A");
@@ -109,11 +107,9 @@ contract CommissionVaultTest is Test {
         vm.prank(operator);
         vault.proposeSettlement(codes, amounts);
     }
+}
 
-    function _craftUnboundValueBearingCode(bytes32 codeHash, uint256 amount) internal {
-        stdstore.target(address(vault)).sig("cumulativeAmount(bytes32)").with_key(codeHash).checked_write(amount);
-    }
-
+contract CommissionVaultTest is CommissionVaultFixture {
     // ── Constructor ─────────────────────────────────────────
 
     function test_constructor_setsRoles() public view {
@@ -1143,6 +1139,15 @@ contract CommissionVaultTest is Test {
         assertEq(vault.payoutAddress(keccak256("partner")), affiliate2);
     }
 
+    function test_publicRegistration_pauseTakesPrecedenceWhenClosed() public {
+        vm.prank(guardian);
+        vault.pause();
+
+        vm.prank(affiliate1);
+        vm.expectRevert(ICommissionVault.Paused.selector);
+        vault.registerCode("partner");
+    }
+
     function test_publicRegistration_onlyOwnerCanChangeIt() public {
         vm.prank(operator);
         vm.expectRevert(ICommissionVault.NotOwner.selector);
@@ -1186,269 +1191,6 @@ contract CommissionVaultTest is Test {
         assertEq(usdc.balanceOf(affiliate2), 10e6);
     }
 
-    function test_registerCode_bindsPayoutToSender() public {
-        vault.setPublicRegistrationEnabled(true);
-        vm.prank(affiliate1);
-        vault.registerCode("mycode");
-
-        assertEq(vault.payoutAddress(keccak256(bytes("mycode"))), affiliate1);
-    }
-
-    function test_registerCode_emitsEvent() public {
-        vault.setPublicRegistrationEnabled(true);
-        bytes32 codeHash = keccak256(bytes("mycode"));
-        vm.expectEmit(true, true, false, true);
-        emit ICommissionVault.CodeRegistered(codeHash, "mycode", affiliate1);
-
-        vm.prank(affiliate1);
-        vault.registerCode("mycode");
-    }
-
-    function test_registerCode_revertsIfAlreadyRegistered() public {
-        vault.setPublicRegistrationEnabled(true);
-        vm.prank(affiliate1);
-        vault.registerCode("mycode");
-
-        vm.prank(affiliate2);
-        vm.expectRevert(ICommissionVault.AlreadyRegistered.selector);
-        vault.registerCode("mycode");
-    }
-
-    function test_registerCode_revertsIfAlreadyBoundBySettlement() public {
-        vault.setPublicRegistrationEnabled(true);
-        _singleSettlement("settled", affiliate1, 10e6);
-
-        vm.prank(affiliate2);
-        vm.expectRevert(ICommissionVault.AlreadyRegistered.selector);
-        vault.registerCode("settled");
-    }
-
-    function test_registerCode_revertsWhenPaused() public {
-        vault.setPublicRegistrationEnabled(true);
-        vm.prank(guardian);
-        vault.pause();
-
-        vm.prank(affiliate1);
-        vm.expectRevert(ICommissionVault.Paused.selector);
-        vault.registerCode("mycode");
-    }
-
-    function test_registerCode_revertsWhilePendingSettlement() public {
-        vault.setPublicRegistrationEnabled(true);
-        // A settlement is proposed for a code nobody bound yet. Until it activates,
-        // cumulativeAmount is still 0, so the "Code has value" guard alone would let a
-        // front-runner self-register and steal the pending value. The pending guard
-        // blocks that for the whole proposed-but-not-activated window.
-        string[] memory codes = new string[](1);
-        codes[0] = "orphan";
-        uint256[] memory amounts = new uint256[](1);
-        amounts[0] = 10e6;
-        vm.prank(operator);
-        vault.proposeSettlement(codes, amounts);
-
-        vm.prank(affiliate2);
-        vm.expectRevert(ICommissionVault.SettlementPending.selector);
-        vault.registerCode("orphan");
-
-        vm.prank(affiliate2);
-        vm.expectRevert(ICommissionVault.SettlementPending.selector);
-        vault.registerCode("orphan", affiliate2);
-    }
-
-    function test_registerCode_thenChangePayoutWorksImmediately() public {
-        vault.setPublicRegistrationEnabled(true);
-        vm.prank(affiliate1);
-        vault.registerCode("mycode");
-
-        vm.prank(affiliate1);
-        vault.changePayoutAddress("mycode", affiliate2);
-
-        assertEq(vault.payoutAddress(keccak256(bytes("mycode"))), affiliate2);
-    }
-
-    function test_registerCode_settlementDoesNotRebindSelfRegistration() public {
-        vault.setPublicRegistrationEnabled(true);
-        vm.prank(affiliate1);
-        vault.registerCode("mycode");
-
-        // Settlement passes a different address — it is ignored; the self-registered
-        // payout stands.
-        _singleSettlement("mycode", affiliate2, 10e6);
-
-        assertEq(vault.payoutAddress(keccak256(bytes("mycode"))), affiliate1);
-    }
-
-    function test_registerCode_thenClaimWorksAfterSettlement() public {
-        vault.setPublicRegistrationEnabled(true);
-        vm.prank(affiliate1);
-        vault.registerCode("mycode");
-
-        _singleSettlement("mycode", affiliate1, 10e6);
-        usdc.mint(address(vault), 100e6);
-
-        vm.prank(affiliate1);
-        vault.claim("mycode");
-
-        assertEq(usdc.balanceOf(affiliate1), 10e6);
-        assertEq(vault.getClaimable("mycode"), 0);
-    }
-
-    // ── registerCode with custom payout ─────────────────────
-
-    function test_registerCode_customPayout_bindsToGivenAddress() public {
-        vault.setPublicRegistrationEnabled(true);
-        vm.prank(affiliate1);
-        vault.registerCode("mycode", affiliate2);
-
-        // Bound to the supplied payout, NOT the sender.
-        assertEq(vault.payoutAddress(keccak256(bytes("mycode"))), affiliate2);
-    }
-
-    function test_registerCode_customPayout_zeroFallsBackToSender() public {
-        vault.setPublicRegistrationEnabled(true);
-        vm.prank(affiliate1);
-        vault.registerCode("mycode", address(0));
-
-        assertEq(vault.payoutAddress(keccak256(bytes("mycode"))), affiliate1);
-    }
-
-    function test_registerCode_customPayout_emitsBoundPayout() public {
-        vault.setPublicRegistrationEnabled(true);
-        bytes32 codeHash = keccak256(bytes("mycode"));
-        // Event's address field carries the BOUND payout (affiliate2), not the sender.
-        vm.expectEmit(true, true, false, true);
-        emit ICommissionVault.CodeRegistered(codeHash, "mycode", affiliate2);
-
-        vm.prank(affiliate1);
-        vault.registerCode("mycode", affiliate2);
-    }
-
-    function test_registerCode_customPayout_revertsIfAlreadyRegistered() public {
-        vault.setPublicRegistrationEnabled(true);
-        vm.prank(affiliate1);
-        vault.registerCode("mycode", affiliate2);
-
-        vm.prank(affiliate3);
-        vm.expectRevert(ICommissionVault.AlreadyRegistered.selector);
-        vault.registerCode("mycode", affiliate1);
-    }
-
-    function test_registerCode_customPayout_revertsWhenPaused() public {
-        vault.setPublicRegistrationEnabled(true);
-        vm.prank(guardian);
-        vault.pause();
-
-        vm.prank(affiliate1);
-        vm.expectRevert(ICommissionVault.Paused.selector);
-        vault.registerCode("mycode", affiliate2);
-    }
-
-    function test_registerCode_customPayout_onlyThatAddressCanClaim() public {
-        vault.setPublicRegistrationEnabled(true);
-        vm.prank(affiliate1);
-        vault.registerCode("mycode", affiliate2);
-
-        _singleSettlement("mycode", affiliate2, 10e6);
-        usdc.mint(address(vault), 100e6);
-
-        vm.prank(affiliate1);
-        vm.expectRevert(ICommissionVault.WrongSender.selector);
-        vault.claim("mycode");
-
-        vm.prank(affiliate2);
-        vault.claim("mycode");
-        assertEq(usdc.balanceOf(affiliate2), 10e6);
-    }
-
-    function test_registerCode_customPayout_settlementDoesNotRebind() public {
-        vault.setPublicRegistrationEnabled(true);
-        vm.prank(affiliate1);
-        vault.registerCode("mycode", affiliate2);
-
-        _singleSettlement("mycode", affiliate3, 10e6);
-
-        // The custom payout stands; settlement's address is ignored.
-        assertEq(vault.payoutAddress(keccak256(bytes("mycode"))), affiliate2);
-    }
-
-    function test_registerCode_customPayout_ownerRecoveryRepoints() public {
-        vault.setPublicRegistrationEnabled(true);
-        vm.prank(affiliate1);
-        vault.registerCode("mycode", affiliate2);
-
-        // Owner recovery (timelocked) can still redirect a custom-bound payout.
-        vault.ownerSetPayoutAddress("mycode", affiliate3);
-        vm.warp(block.timestamp + vault.payoutTimelock());
-        vault.activatePayoutChange("mycode");
-
-        assertEq(vault.payoutAddress(keccak256(bytes("mycode"))), affiliate3);
-    }
-
-    function test_registerCode_zeroFallback_emitsSender() public {
-        vault.setPublicRegistrationEnabled(true);
-        bytes32 codeHash = keccak256(bytes("mycode"));
-        // The zero-address fallback path must emit the sender as the bound payout.
-        vm.expectEmit(true, true, false, true);
-        emit ICommissionVault.CodeRegistered(codeHash, "mycode", affiliate1);
-
-        vm.prank(affiliate1);
-        vault.registerCode("mycode", address(0));
-    }
-
-    function test_registerCode_customPayout_onlyPayoutCanChangeAddress() public {
-        vault.setPublicRegistrationEnabled(true);
-        vm.prank(affiliate1);
-        vault.registerCode("mycode", affiliate2);
-
-        // The registrant (affiliate1) is not the payout and cannot move it.
-        vm.prank(affiliate1);
-        vm.expectRevert(ICommissionVault.WrongSender.selector);
-        vault.changePayoutAddress("mycode", affiliate3);
-
-        // Only the bound custom payout (affiliate2) can.
-        vm.prank(affiliate2);
-        vault.changePayoutAddress("mycode", affiliate3);
-        assertEq(vault.payoutAddress(keccak256(bytes("mycode"))), affiliate3);
-    }
-
-    function test_registerCode_revertsWhenValueBearingUnbound() public {
-        vault.setPublicRegistrationEnabled(true);
-        bytes32 codeHash = keccak256(bytes("squatted"));
-        _craftUnboundValueBearingCode(codeHash, 100e6);
-        assertEq(vault.cumulativeAmount(codeHash), 100e6);
-        assertEq(vault.payoutAddress(codeHash), address(0));
-
-        vm.prank(affiliate1);
-        vm.expectRevert(ICommissionVault.CodeHasValue.selector);
-        vault.registerCode("squatted");
-
-        vm.prank(affiliate1);
-        vm.expectRevert(ICommissionVault.CodeHasValue.selector);
-        vault.registerCode("squatted", affiliate2);
-    }
-
-    function test_settlement_cannotRebindRegisteredPayout() public {
-        vault.setPublicRegistrationEnabled(true);
-        // Whoever registers a code on-chain owns its payout; a settlement cannot move
-        // it. (Off-chain, a code can only earn once it is registered, so the legit
-        // owner always binds before there is anything to claim.)
-        vm.prank(affiliate1);
-        vault.registerCode("public-code");
-
-        _singleSettlement("public-code", affiliate2, 10e6);
-        usdc.mint(address(vault), 100e6);
-
-        assertEq(vault.payoutAddress(keccak256(bytes("public-code"))), affiliate1);
-
-        vm.prank(affiliate2);
-        vm.expectRevert(ICommissionVault.WrongSender.selector);
-        vault.claim("public-code");
-
-        vm.prank(affiliate1);
-        vault.claim("public-code");
-        assertEq(usdc.balanceOf(affiliate1), 10e6);
-    }
-
     function test_activateSettlement_laterSettlementPreservesPayoutChange() public {
         _singleSettlement("mycode", affiliate1, 10e6);
 
@@ -1460,102 +1202,6 @@ contract CommissionVaultTest is Test {
         assertEq(vault.payoutAddress(keccak256(bytes("mycode"))), affiliate2);
     }
 
-    function test_activateSettlement_ignoresProposedAddress() public {
-        vault.setPublicRegistrationEnabled(true);
-        vm.prank(affiliate1);
-        vault.registerCode("mycode");
-
-        // Operator proposes a settlement — it must not touch the payout on activation.
-        string[] memory codes = new string[](1);
-        codes[0] = "mycode";
-        uint256[] memory amounts = new uint256[](1);
-        amounts[0] = 10e6;
-        vm.prank(operator);
-        vault.proposeSettlement(codes, amounts);
-
-        vm.warp(block.timestamp + vault.settlementTimelock());
-        vault.activateSettlement();
-
-        assertEq(vault.payoutAddress(keccak256(bytes("mycode"))), affiliate1);
-    }
-
-    function test_activateSettlement_preservesRotation() public {
-        vault.setPublicRegistrationEnabled(true);
-        vm.prank(affiliate1);
-        vault.registerCode("mycode");
-
-        string[] memory codes = new string[](1);
-        codes[0] = "mycode";
-        uint256[] memory amounts = new uint256[](1);
-        amounts[0] = 10e6;
-        vm.prank(operator);
-        vault.proposeSettlement(codes, amounts);
-
-        // Payout rotated while the settlement is pending — the rotation stands.
-        vm.prank(affiliate1);
-        vault.changePayoutAddress("mycode", affiliate2);
-
-        vm.warp(block.timestamp + vault.settlementTimelock());
-        vault.activateSettlement();
-
-        assertEq(vault.payoutAddress(keccak256(bytes("mycode"))), affiliate2);
-    }
-
-    function test_activateSettlement_preservesOwnerRecovery() public {
-        vault.setPublicRegistrationEnabled(true);
-        vm.prank(affiliate1);
-        vault.registerCode("mycode");
-
-        // Owner recovers to affiliate2 (affiliate1's key lost/compromised).
-        vault.ownerSetPayoutAddress("mycode", affiliate2);
-
-        // Operator proposes a settlement after the recovery is queued.
-        string[] memory codes = new string[](1);
-        codes[0] = "mycode";
-        uint256[] memory amounts = new uint256[](1);
-        amounts[0] = 10e6;
-        vm.prank(operator);
-        vault.proposeSettlement(codes, amounts);
-
-        uint256 maxTimelock =
-            vault.payoutTimelock() > vault.settlementTimelock() ? vault.payoutTimelock() : vault.settlementTimelock();
-        vm.warp(block.timestamp + maxTimelock);
-
-        vault.activatePayoutChange("mycode");
-        vault.activateSettlement();
-
-        // Recovery is authoritative: settlement ignores the stale affiliate1.
-        assertEq(vault.payoutAddress(keccak256(bytes("mycode"))), affiliate2);
-    }
-
-    function test_activateSettlement_followsRecoveryThenRotation() public {
-        vault.setPublicRegistrationEnabled(true);
-        vm.prank(affiliate1);
-        vault.registerCode("mycode");
-
-        vault.ownerSetPayoutAddress("mycode", affiliate2);
-
-        string[] memory codes = new string[](1);
-        codes[0] = "mycode";
-        uint256[] memory amounts = new uint256[](1);
-        amounts[0] = 10e6;
-        vm.prank(operator);
-        vault.proposeSettlement(codes, amounts);
-
-        vm.warp(block.timestamp + vault.payoutTimelock());
-        vault.activatePayoutChange("mycode");
-
-        // Recovered owner rotates again before the settlement activates.
-        vm.prank(affiliate2);
-        vault.changePayoutAddress("mycode", affiliate3);
-
-        vm.warp(block.timestamp + vault.settlementTimelock());
-        vault.activateSettlement();
-
-        // The live payout stands through recovery and rotation; settlement never rebinds.
-        assertEq(vault.payoutAddress(keccak256(bytes("mycode"))), affiliate3);
-    }
-
     function test_ownerRegisterCode_bindsUnboundCode() public {
         bytes32 codeHash = keccak256(bytes("c"));
         vm.expectEmit(true, true, false, true);
@@ -1563,15 +1209,6 @@ contract CommissionVaultTest is Test {
 
         vault.ownerRegisterCode("c", affiliate1);
         assertEq(vault.payoutAddress(codeHash), affiliate1);
-    }
-
-    function test_ownerRegisterCode_revertsWhenAlreadyBound() public {
-        vault.setPublicRegistrationEnabled(true);
-        vm.prank(affiliate1);
-        vault.registerCode("c");
-
-        vm.expectRevert(ICommissionVault.AlreadyRegistered.selector);
-        vault.ownerRegisterCode("c", affiliate2);
     }
 
     function test_ownerRegisterCode_revertsOnZeroPayout() public {
@@ -1610,7 +1247,364 @@ contract CommissionVaultTest is Test {
         vault.ownerRegisterCode("c", affiliate1);
         assertEq(vault.payoutAddress(keccak256(bytes("c"))), affiliate1);
     }
+}
 
+contract CommissionVaultPublicRegistrationTest is CommissionVaultFixture {
+    using stdStorage for StdStorage;
+
+    function setUp() public override {
+        super.setUp();
+        vault.setPublicRegistrationEnabled(true);
+    }
+
+    function _craftUnboundValueBearingCode(bytes32 codeHash, uint256 amount) private {
+        stdstore.target(address(vault)).sig("cumulativeAmount(bytes32)").with_key(codeHash).checked_write(amount);
+    }
+
+    function test_registerCode_bindsPayoutToSender() public {
+        vm.prank(affiliate1);
+        vault.registerCode("mycode");
+
+        assertEq(vault.payoutAddress(keccak256(bytes("mycode"))), affiliate1);
+    }
+
+    function test_registerCode_emitsEvent() public {
+        bytes32 codeHash = keccak256(bytes("mycode"));
+        vm.expectEmit(true, true, false, true);
+        emit ICommissionVault.CodeRegistered(codeHash, "mycode", affiliate1);
+
+        vm.prank(affiliate1);
+        vault.registerCode("mycode");
+    }
+
+    function test_registerCode_revertsIfAlreadyRegistered() public {
+        vm.prank(affiliate1);
+        vault.registerCode("mycode");
+
+        vm.prank(affiliate2);
+        vm.expectRevert(ICommissionVault.AlreadyRegistered.selector);
+        vault.registerCode("mycode");
+    }
+
+    function test_registerCode_revertsIfAlreadyBoundBySettlement() public {
+        _singleSettlement("settled", affiliate1, 10e6);
+
+        vm.prank(affiliate2);
+        vm.expectRevert(ICommissionVault.AlreadyRegistered.selector);
+        vault.registerCode("settled");
+    }
+
+    function test_registerCode_revertsWhenPaused() public {
+        vm.prank(guardian);
+        vault.pause();
+
+        vm.prank(affiliate1);
+        vm.expectRevert(ICommissionVault.Paused.selector);
+        vault.registerCode("mycode");
+    }
+
+    function test_registerCode_revertsWhilePendingSettlement() public {
+        // A settlement is proposed for a code nobody bound yet. Until it activates,
+        // cumulativeAmount is still 0, so the "Code has value" guard alone would let a
+        // front-runner self-register and steal the pending value. The pending guard
+        // blocks that for the whole proposed-but-not-activated window.
+        string[] memory codes = new string[](1);
+        codes[0] = "orphan";
+        uint256[] memory amounts = new uint256[](1);
+        amounts[0] = 10e6;
+        vm.prank(operator);
+        vault.proposeSettlement(codes, amounts);
+
+        vm.prank(affiliate2);
+        vm.expectRevert(ICommissionVault.SettlementPending.selector);
+        vault.registerCode("orphan");
+
+        vm.prank(affiliate2);
+        vm.expectRevert(ICommissionVault.SettlementPending.selector);
+        vault.registerCode("orphan", affiliate2);
+    }
+
+    function test_registerCode_thenChangePayoutWorksImmediately() public {
+        vm.prank(affiliate1);
+        vault.registerCode("mycode");
+
+        vm.prank(affiliate1);
+        vault.changePayoutAddress("mycode", affiliate2);
+
+        assertEq(vault.payoutAddress(keccak256(bytes("mycode"))), affiliate2);
+    }
+
+    function test_registerCode_settlementDoesNotRebindSelfRegistration() public {
+        vm.prank(affiliate1);
+        vault.registerCode("mycode");
+
+        // Settlement passes a different address — it is ignored; the self-registered
+        // payout stands.
+        _singleSettlement("mycode", affiliate2, 10e6);
+
+        assertEq(vault.payoutAddress(keccak256(bytes("mycode"))), affiliate1);
+    }
+
+    function test_registerCode_thenClaimWorksAfterSettlement() public {
+        vm.prank(affiliate1);
+        vault.registerCode("mycode");
+
+        _singleSettlement("mycode", affiliate1, 10e6);
+        usdc.mint(address(vault), 100e6);
+
+        vm.prank(affiliate1);
+        vault.claim("mycode");
+
+        assertEq(usdc.balanceOf(affiliate1), 10e6);
+        assertEq(vault.getClaimable("mycode"), 0);
+    }
+
+    // ── registerCode with custom payout ─────────────────────
+
+    function test_registerCode_customPayout_bindsToGivenAddress() public {
+        vm.prank(affiliate1);
+        vault.registerCode("mycode", affiliate2);
+
+        // Bound to the supplied payout, NOT the sender.
+        assertEq(vault.payoutAddress(keccak256(bytes("mycode"))), affiliate2);
+    }
+
+    function test_registerCode_customPayout_zeroFallsBackToSender() public {
+        vm.prank(affiliate1);
+        vault.registerCode("mycode", address(0));
+
+        assertEq(vault.payoutAddress(keccak256(bytes("mycode"))), affiliate1);
+    }
+
+    function test_registerCode_customPayout_emitsBoundPayout() public {
+        bytes32 codeHash = keccak256(bytes("mycode"));
+        // Event's address field carries the BOUND payout (affiliate2), not the sender.
+        vm.expectEmit(true, true, false, true);
+        emit ICommissionVault.CodeRegistered(codeHash, "mycode", affiliate2);
+
+        vm.prank(affiliate1);
+        vault.registerCode("mycode", affiliate2);
+    }
+
+    function test_registerCode_customPayout_revertsIfAlreadyRegistered() public {
+        vm.prank(affiliate1);
+        vault.registerCode("mycode", affiliate2);
+
+        vm.prank(affiliate3);
+        vm.expectRevert(ICommissionVault.AlreadyRegistered.selector);
+        vault.registerCode("mycode", affiliate1);
+    }
+
+    function test_registerCode_customPayout_revertsWhenPaused() public {
+        vm.prank(guardian);
+        vault.pause();
+
+        vm.prank(affiliate1);
+        vm.expectRevert(ICommissionVault.Paused.selector);
+        vault.registerCode("mycode", affiliate2);
+    }
+
+    function test_registerCode_customPayout_onlyThatAddressCanClaim() public {
+        vm.prank(affiliate1);
+        vault.registerCode("mycode", affiliate2);
+
+        _singleSettlement("mycode", affiliate2, 10e6);
+        usdc.mint(address(vault), 100e6);
+
+        vm.prank(affiliate1);
+        vm.expectRevert(ICommissionVault.WrongSender.selector);
+        vault.claim("mycode");
+
+        vm.prank(affiliate2);
+        vault.claim("mycode");
+        assertEq(usdc.balanceOf(affiliate2), 10e6);
+    }
+
+    function test_registerCode_customPayout_settlementDoesNotRebind() public {
+        vm.prank(affiliate1);
+        vault.registerCode("mycode", affiliate2);
+
+        _singleSettlement("mycode", affiliate3, 10e6);
+
+        // The custom payout stands; settlement's address is ignored.
+        assertEq(vault.payoutAddress(keccak256(bytes("mycode"))), affiliate2);
+    }
+
+    function test_registerCode_customPayout_ownerRecoveryRepoints() public {
+        vm.prank(affiliate1);
+        vault.registerCode("mycode", affiliate2);
+
+        // Owner recovery (timelocked) can still redirect a custom-bound payout.
+        vault.ownerSetPayoutAddress("mycode", affiliate3);
+        vm.warp(block.timestamp + vault.payoutTimelock());
+        vault.activatePayoutChange("mycode");
+
+        assertEq(vault.payoutAddress(keccak256(bytes("mycode"))), affiliate3);
+    }
+
+    function test_registerCode_zeroFallback_emitsSender() public {
+        bytes32 codeHash = keccak256(bytes("mycode"));
+        // The zero-address fallback path must emit the sender as the bound payout.
+        vm.expectEmit(true, true, false, true);
+        emit ICommissionVault.CodeRegistered(codeHash, "mycode", affiliate1);
+
+        vm.prank(affiliate1);
+        vault.registerCode("mycode", address(0));
+    }
+
+    function test_registerCode_customPayout_onlyPayoutCanChangeAddress() public {
+        vm.prank(affiliate1);
+        vault.registerCode("mycode", affiliate2);
+
+        // The registrant (affiliate1) is not the payout and cannot move it.
+        vm.prank(affiliate1);
+        vm.expectRevert(ICommissionVault.WrongSender.selector);
+        vault.changePayoutAddress("mycode", affiliate3);
+
+        // Only the bound custom payout (affiliate2) can.
+        vm.prank(affiliate2);
+        vault.changePayoutAddress("mycode", affiliate3);
+        assertEq(vault.payoutAddress(keccak256(bytes("mycode"))), affiliate3);
+    }
+
+    function test_registerCode_revertsWhenValueBearingUnbound() public {
+        bytes32 codeHash = keccak256(bytes("squatted"));
+        _craftUnboundValueBearingCode(codeHash, 100e6);
+        assertEq(vault.cumulativeAmount(codeHash), 100e6);
+        assertEq(vault.payoutAddress(codeHash), address(0));
+
+        vm.prank(affiliate1);
+        vm.expectRevert(ICommissionVault.CodeHasValue.selector);
+        vault.registerCode("squatted");
+
+        vm.prank(affiliate1);
+        vm.expectRevert(ICommissionVault.CodeHasValue.selector);
+        vault.registerCode("squatted", affiliate2);
+    }
+
+    function test_settlement_cannotRebindRegisteredPayout() public {
+        // Whoever registers a code on-chain owns its payout; a settlement cannot move
+        // it. (Off-chain, a code can only earn once it is registered, so the legit
+        // owner always binds before there is anything to claim.)
+        vm.prank(affiliate1);
+        vault.registerCode("public-code");
+
+        _singleSettlement("public-code", affiliate2, 10e6);
+        usdc.mint(address(vault), 100e6);
+
+        assertEq(vault.payoutAddress(keccak256(bytes("public-code"))), affiliate1);
+
+        vm.prank(affiliate2);
+        vm.expectRevert(ICommissionVault.WrongSender.selector);
+        vault.claim("public-code");
+
+        vm.prank(affiliate1);
+        vault.claim("public-code");
+        assertEq(usdc.balanceOf(affiliate1), 10e6);
+    }
+
+    function test_activateSettlement_ignoresProposedAddress() public {
+        vm.prank(affiliate1);
+        vault.registerCode("mycode");
+
+        // Operator proposes a settlement — it must not touch the payout on activation.
+        string[] memory codes = new string[](1);
+        codes[0] = "mycode";
+        uint256[] memory amounts = new uint256[](1);
+        amounts[0] = 10e6;
+        vm.prank(operator);
+        vault.proposeSettlement(codes, amounts);
+
+        vm.warp(block.timestamp + vault.settlementTimelock());
+        vault.activateSettlement();
+
+        assertEq(vault.payoutAddress(keccak256(bytes("mycode"))), affiliate1);
+    }
+
+    function test_activateSettlement_preservesRotation() public {
+        vm.prank(affiliate1);
+        vault.registerCode("mycode");
+
+        string[] memory codes = new string[](1);
+        codes[0] = "mycode";
+        uint256[] memory amounts = new uint256[](1);
+        amounts[0] = 10e6;
+        vm.prank(operator);
+        vault.proposeSettlement(codes, amounts);
+
+        // Payout rotated while the settlement is pending — the rotation stands.
+        vm.prank(affiliate1);
+        vault.changePayoutAddress("mycode", affiliate2);
+
+        vm.warp(block.timestamp + vault.settlementTimelock());
+        vault.activateSettlement();
+
+        assertEq(vault.payoutAddress(keccak256(bytes("mycode"))), affiliate2);
+    }
+
+    function test_activateSettlement_preservesOwnerRecovery() public {
+        vm.prank(affiliate1);
+        vault.registerCode("mycode");
+
+        // Owner recovers to affiliate2 (affiliate1's key lost/compromised).
+        vault.ownerSetPayoutAddress("mycode", affiliate2);
+
+        // Operator proposes a settlement after the recovery is queued.
+        string[] memory codes = new string[](1);
+        codes[0] = "mycode";
+        uint256[] memory amounts = new uint256[](1);
+        amounts[0] = 10e6;
+        vm.prank(operator);
+        vault.proposeSettlement(codes, amounts);
+
+        uint256 maxTimelock =
+            vault.payoutTimelock() > vault.settlementTimelock() ? vault.payoutTimelock() : vault.settlementTimelock();
+        vm.warp(block.timestamp + maxTimelock);
+
+        vault.activatePayoutChange("mycode");
+        vault.activateSettlement();
+
+        // Recovery is authoritative: settlement ignores the stale affiliate1.
+        assertEq(vault.payoutAddress(keccak256(bytes("mycode"))), affiliate2);
+    }
+
+    function test_activateSettlement_followsRecoveryThenRotation() public {
+        vm.prank(affiliate1);
+        vault.registerCode("mycode");
+
+        vault.ownerSetPayoutAddress("mycode", affiliate2);
+
+        string[] memory codes = new string[](1);
+        codes[0] = "mycode";
+        uint256[] memory amounts = new uint256[](1);
+        amounts[0] = 10e6;
+        vm.prank(operator);
+        vault.proposeSettlement(codes, amounts);
+
+        vm.warp(block.timestamp + vault.payoutTimelock());
+        vault.activatePayoutChange("mycode");
+
+        // Recovered owner rotates again before the settlement activates.
+        vm.prank(affiliate2);
+        vault.changePayoutAddress("mycode", affiliate3);
+
+        vm.warp(block.timestamp + vault.settlementTimelock());
+        vault.activateSettlement();
+
+        // The live payout stands through recovery and rotation; settlement never rebinds.
+        assertEq(vault.payoutAddress(keccak256(bytes("mycode"))), affiliate3);
+    }
+
+    function test_ownerRegisterCode_revertsWhenAlreadyBound() public {
+        vm.prank(affiliate1);
+        vault.registerCode("c");
+
+        vm.expectRevert(ICommissionVault.AlreadyRegistered.selector);
+        vault.ownerRegisterCode("c", affiliate2);
+    }
+}
+
+contract CommissionVaultReserveTest is CommissionVaultFixture {
     // ── requiredReserve ────────────────────────────────────
 
     function test_requiredReserve_zeroWhenNothingOwed() public view {
