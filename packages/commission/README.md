@@ -194,12 +194,20 @@ forge script script/DeployRateLimitedForwarder.s.sol --rpc-url ethereum --accoun
 
 ### Ethereum mainnet deployment
 
+The [deployment transaction](https://etherscan.io/tx/0x9fef898686a49b1e373aef3f498c171c85470d2ddf33211aa615b849b7963921) created a fresh vault at block `26657741`. The [deployment record](../../deployments/ethereum.json) includes the source commit, runtime code hash, deployer and constructor arguments.
+
 | Contract | Address |
 |---|---|
+| CommissionVault | [`0x94dFD0050F791Fc1b30e05C6454AA5863C1F71F7`](https://etherscan.io/address/0x94dFD0050F791Fc1b30e05C6454AA5863C1F71F7#code) |
+| MetroDistributorV1 | `0x0B71b2DB7B3128afeE27Bf798cF343B635300ad6` |
 | USDC | `0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48` |
-| CommissionVault | `0x415f2927F93D6C9e98aeb61b487902aB720Ce7FC` |
+| Previous CommissionVault | `0x415f2927F93D6C9e98aeb61b487902aB720Ce7FC` |
 
-Deploy parameters: `maxCodeDelta` 10,000 USDC, `maxBatchDelta` 100,000 USDC, `settlementTimelock` and `payoutTimelock` 24h each. The `owner`, `operator`, `guardian`, and `distributor` are readable on-chain via the block explorer.
+The deployer retained ownership. Public registration started closed. Settlement increases are capped at 10,000 USDC per code and 100,000 USDC per batch. Both timelocks are 24 hours. The initial minimum claim is zero.
+
+The vault points to MetroDistributorV1. At deployment the distributor's `commissionVault()` was unset and its commission split was 0 bps. The vault had no funds, SwapExecutor or xMETRO configuration.
+
+No codes or amounts were imported. Start settlement totals at zero for this vault and exclude all activity from the previous vault.
 
 ## Reporting
 

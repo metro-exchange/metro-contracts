@@ -2,9 +2,27 @@
   "chainId": 1,
   "network": "ethereum",
   "environment": "production",
+  "systemDeployment": "packages/xmetro/deployments/1/addresses.json",
   "contracts": {
     "CommissionVault": {
-      "address": "0x415f2927F93D6C9e98aeb61b487902aB720Ce7FC"
+      "address": "0x94dFD0050F791Fc1b30e05C6454AA5863C1F71F7",
+      "deployBlock": 26657741,
+      "deployTx": "0x9fef898686a49b1e373aef3f498c171c85470d2ddf33211aa615b849b7963921",
+      "sourceCommit": "4e7c9c82455daf011ebc45dbbbde44030cc1d7b0",
+      "runtimeCodeHash": "0xe0529337216ed0b16adf2edaa9c574878679d25fd92925bf86aca63fc447abdc",
+      "deployer": "0x55057EcE6e109Ce76764B1d8fA3EF6958310918f",
+      "constructorArgs": {
+        "usdc": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+        "distributor": "0x0B71b2DB7B3128afeE27Bf798cF343B635300ad6",
+        "operator": "0x719f772C63A2c33ebD22a14B9330d0C4f524B917",
+        "guardian": "0xCA6909F0b141eb449F3ab16C0Dd7df0803F20Ea9",
+        "maxCodeDelta": "10000000000",
+        "maxBatchDelta": "100000000000",
+        "isMigrationTarget": false,
+        "settlementTimelock": 86400,
+        "payoutTimelock": 86400
+      },
+      "previousAddress": "0x415f2927F93D6C9e98aeb61b487902aB720Ce7FC"
     }
   },
   "tokens": {
@@ -13,14 +31,5 @@
     "vTHOR": "0x815C23eCA83261b6Ec689b60Cc4a58b54BC24D8D",
     "uTHOR": "0x34deff97889f3a6a483e3b9255cafcb9a6e03588",
     "yTHOR": "0x8793CD69895C45b2d2474236b3Cb28FC5C764775"
-  },
-  "notDeployed": [
-    "METRO",
-    "xMETRO",
-    "ThorMigrationEscrow",
-    "XMetroDeFiAdapterProxy",
-    "XMetroDeFiAdapterImplementation",
-    "MetroDistributor",
-    "RateLimitedForwarder"
-  ]
+  }
 }
