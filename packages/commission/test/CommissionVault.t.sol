@@ -19,9 +19,7 @@ contract MockUSDC is ERC20 {
     }
 }
 
-contract CommissionVaultTest is Test {
-    using stdStorage for StdStorage;
-
+abstract contract CommissionVaultFixture is Test {
     CommissionVault public vault;
     MockUSDC public usdc;
 
@@ -39,14 +37,47 @@ contract CommissionVaultTest is Test {
     uint256 constant TIMELOCK = 24 hours;
     uint256 constant PAYOUT_TIMELOCK = 24 hours;
 
-    function setUp() public {
+    function setUp() public virtual {
         usdc = new MockUSDC();
         vault = new CommissionVault(
-            address(usdc), distributor, operator, guardian, MAX_CODE_DELTA, MAX_BATCH_DELTA, false, TIMELOCK, PAYOUT_TIMELOCK
+            address(usdc),
+            distributor,
+            operator,
+            guardian,
+            MAX_CODE_DELTA,
+            MAX_BATCH_DELTA,
+            false,
+            TIMELOCK,
+            PAYOUT_TIMELOCK
         );
     }
 
     // ── Helpers ─────────────────────────────────────────────
+
+    function _newMigrationVault() internal returns (CommissionVault) {
+        return new CommissionVault(
+            address(usdc),
+            distributor,
+            operator,
+            guardian,
+            MAX_CODE_DELTA,
+            MAX_BATCH_DELTA,
+            true,
+            TIMELOCK,
+            PAYOUT_TIMELOCK
+        );
+    }
+
+    function _seedPaidCode() internal returns (CommissionVault target) {
+        target = _newMigrationVault();
+        bytes32[] memory hashes = new bytes32[](1);
+        hashes[0] = keccak256("CODE_A");
+        uint256[] memory amounts = new uint256[](1);
+        amounts[0] = 500e6;
+        address[] memory payouts = new address[](1);
+        payouts[0] = affiliate1;
+        target.seedClaimed(hashes, amounts, payouts);
+    }
 
     function _proposeAndActivate(string[] memory codes, uint256[] memory amounts) internal {
         vm.prank(operator);
@@ -76,11 +107,9 @@ contract CommissionVaultTest is Test {
         vm.prank(operator);
         vault.proposeSettlement(codes, amounts);
     }
+}
 
-    function _craftUnboundValueBearingCode(bytes32 codeHash, uint256 amount) internal {
-        stdstore.target(address(vault)).sig("cumulativeAmount(bytes32)").with_key(codeHash).checked_write(amount);
-    }
-
+contract CommissionVaultTest is CommissionVaultFixture {
     // ── Constructor ─────────────────────────────────────────
 
     function test_constructor_setsRoles() public view {
@@ -95,48 +124,82 @@ contract CommissionVaultTest is Test {
     }
 
     function test_constructor_migrationTarget() public {
-        CommissionVault v2 = new CommissionVault(
-            address(usdc), distributor, operator, guardian, MAX_CODE_DELTA, MAX_BATCH_DELTA, true, TIMELOCK, PAYOUT_TIMELOCK
-        );
+        CommissionVault v2 = _newMigrationVault();
         assertFalse(v2.migrationFinalized());
     }
 
     function test_constructor_revertsOnZeroUsdc() public {
         vm.expectRevert(ICommissionVault.ZeroUSDC.selector);
         new CommissionVault(
-            address(0), distributor, operator, guardian, MAX_CODE_DELTA, MAX_BATCH_DELTA, false, TIMELOCK, PAYOUT_TIMELOCK
+            address(0),
+            distributor,
+            operator,
+            guardian,
+            MAX_CODE_DELTA,
+            MAX_BATCH_DELTA,
+            false,
+            TIMELOCK,
+            PAYOUT_TIMELOCK
         );
     }
 
     function test_constructor_revertsOnZeroDistributor() public {
         vm.expectRevert(ICommissionVault.ZeroDistributor.selector);
         new CommissionVault(
-            address(usdc), address(0), operator, guardian, MAX_CODE_DELTA, MAX_BATCH_DELTA, false, TIMELOCK, PAYOUT_TIMELOCK
+            address(usdc),
+            address(0),
+            operator,
+            guardian,
+            MAX_CODE_DELTA,
+            MAX_BATCH_DELTA,
+            false,
+            TIMELOCK,
+            PAYOUT_TIMELOCK
         );
     }
 
     function test_constructor_revertsOnZeroOperator() public {
         vm.expectRevert(ICommissionVault.ZeroOperator.selector);
         new CommissionVault(
-            address(usdc), distributor, address(0), guardian, MAX_CODE_DELTA, MAX_BATCH_DELTA, false, TIMELOCK, PAYOUT_TIMELOCK
+            address(usdc),
+            distributor,
+            address(0),
+            guardian,
+            MAX_CODE_DELTA,
+            MAX_BATCH_DELTA,
+            false,
+            TIMELOCK,
+            PAYOUT_TIMELOCK
         );
     }
 
     function test_constructor_revertsOnZeroGuardian() public {
         vm.expectRevert(ICommissionVault.ZeroGuardian.selector);
         new CommissionVault(
-            address(usdc), distributor, operator, address(0), MAX_CODE_DELTA, MAX_BATCH_DELTA, false, TIMELOCK, PAYOUT_TIMELOCK
+            address(usdc),
+            distributor,
+            operator,
+            address(0),
+            MAX_CODE_DELTA,
+            MAX_BATCH_DELTA,
+            false,
+            TIMELOCK,
+            PAYOUT_TIMELOCK
         );
     }
 
     function test_constructor_revertsOnZeroMaxCodeDelta() public {
         vm.expectRevert(ICommissionVault.ZeroMaxCodeDelta.selector);
-        new CommissionVault(address(usdc), distributor, operator, guardian, 0, MAX_BATCH_DELTA, false, TIMELOCK, PAYOUT_TIMELOCK);
+        new CommissionVault(
+            address(usdc), distributor, operator, guardian, 0, MAX_BATCH_DELTA, false, TIMELOCK, PAYOUT_TIMELOCK
+        );
     }
 
     function test_constructor_revertsOnZeroMaxBatchDelta() public {
         vm.expectRevert(ICommissionVault.ZeroMaxBatchDelta.selector);
-        new CommissionVault(address(usdc), distributor, operator, guardian, MAX_CODE_DELTA, 0, false, TIMELOCK, PAYOUT_TIMELOCK);
+        new CommissionVault(
+            address(usdc), distributor, operator, guardian, MAX_CODE_DELTA, 0, false, TIMELOCK, PAYOUT_TIMELOCK
+        );
     }
 
     function test_constructor_setsSettlementTimelock() public view {
@@ -145,7 +208,9 @@ contract CommissionVaultTest is Test {
 
     function test_constructor_revertsOnTimelockTooShort() public {
         vm.expectRevert(ICommissionVault.TimelockTooShort.selector);
-        new CommissionVault(address(usdc), distributor, operator, guardian, MAX_CODE_DELTA, MAX_BATCH_DELTA, false, 59, PAYOUT_TIMELOCK);
+        new CommissionVault(
+            address(usdc), distributor, operator, guardian, MAX_CODE_DELTA, MAX_BATCH_DELTA, false, 59, PAYOUT_TIMELOCK
+        );
     }
 
     function test_constructor_acceptsMinTimelock() public {
@@ -605,9 +670,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_processIncoming_blockedDuringMigration() public {
-        CommissionVault v2 = new CommissionVault(
-            address(usdc), distributor, operator, guardian, MAX_CODE_DELTA, MAX_BATCH_DELTA, true, TIMELOCK, PAYOUT_TIMELOCK
-        );
+        CommissionVault v2 = _newMigrationVault();
         usdc.mint(address(v2), 1000e6);
 
         vm.prank(operator);
@@ -721,9 +784,7 @@ contract CommissionVaultTest is Test {
     // ── Migration ──────────────────────────────────────────
 
     function test_seedClaimed_happyPath() public {
-        CommissionVault v2 = new CommissionVault(
-            address(usdc), distributor, operator, guardian, MAX_CODE_DELTA, MAX_BATCH_DELTA, true, TIMELOCK, PAYOUT_TIMELOCK
-        );
+        CommissionVault v2 = _newMigrationVault();
 
         bytes32[] memory hashes = new bytes32[](2);
         hashes[0] = keccak256(bytes("CODE_A"));
@@ -746,9 +807,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_seedClaimed_bindsPayoutAndEmitsEvent() public {
-        CommissionVault v2 = new CommissionVault(
-            address(usdc), distributor, operator, guardian, MAX_CODE_DELTA, MAX_BATCH_DELTA, true, TIMELOCK, PAYOUT_TIMELOCK
-        );
+        CommissionVault v2 = _newMigrationVault();
 
         bytes32 h = keccak256(bytes("CODE_A"));
         bytes32[] memory hashes = new bytes32[](1);
@@ -764,9 +823,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_seedClaimed_revertsOnZeroPayout() public {
-        CommissionVault v2 = new CommissionVault(
-            address(usdc), distributor, operator, guardian, MAX_CODE_DELTA, MAX_BATCH_DELTA, true, TIMELOCK, PAYOUT_TIMELOCK
-        );
+        CommissionVault v2 = _newMigrationVault();
 
         bytes32[] memory hashes = new bytes32[](1);
         hashes[0] = keccak256(bytes("CODE_A"));
@@ -780,9 +837,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_seedClaimed_revertsOnLengthMismatch() public {
-        CommissionVault v2 = new CommissionVault(
-            address(usdc), distributor, operator, guardian, MAX_CODE_DELTA, MAX_BATCH_DELTA, true, TIMELOCK, PAYOUT_TIMELOCK
-        );
+        CommissionVault v2 = _newMigrationVault();
 
         bytes32[] memory hashes = new bytes32[](2);
         hashes[0] = keccak256(bytes("CODE_A"));
@@ -798,9 +853,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_seedClaimed_seededCodeThenRegisterReverts() public {
-        CommissionVault v2 = new CommissionVault(
-            address(usdc), distributor, operator, guardian, MAX_CODE_DELTA, MAX_BATCH_DELTA, true, TIMELOCK, PAYOUT_TIMELOCK
-        );
+        CommissionVault v2 = _newMigrationVault();
 
         bytes32[] memory hashes = new bytes32[](1);
         hashes[0] = keccak256(bytes("SEEDED"));
@@ -810,6 +863,7 @@ contract CommissionVaultTest is Test {
         payouts[0] = affiliate1;
         v2.seedClaimed(hashes, amounts, payouts);
         v2.finalizeMigration();
+        v2.setPublicRegistrationEnabled(true);
 
         vm.prank(affiliate2);
         vm.expectRevert(ICommissionVault.AlreadyRegistered.selector);
@@ -817,9 +871,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_seedClaimed_seededCodeThenSettlementCredits() public {
-        CommissionVault v2 = new CommissionVault(
-            address(usdc), distributor, operator, guardian, MAX_CODE_DELTA, MAX_BATCH_DELTA, true, TIMELOCK, PAYOUT_TIMELOCK
-        );
+        CommissionVault v2 = _newMigrationVault();
 
         bytes32[] memory hashes = new bytes32[](1);
         hashes[0] = keccak256(bytes("REF"));
@@ -856,9 +908,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_seedClaimed_revertsOnZeroHash() public {
-        CommissionVault v2 = new CommissionVault(
-            address(usdc), distributor, operator, guardian, MAX_CODE_DELTA, MAX_BATCH_DELTA, true, TIMELOCK, PAYOUT_TIMELOCK
-        );
+        CommissionVault v2 = _newMigrationVault();
 
         bytes32[] memory hashes = new bytes32[](1);
         hashes[0] = bytes32(0);
@@ -872,9 +922,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_seedClaimed_revertsOnAlreadySeeded() public {
-        CommissionVault v2 = new CommissionVault(
-            address(usdc), distributor, operator, guardian, MAX_CODE_DELTA, MAX_BATCH_DELTA, true, TIMELOCK, PAYOUT_TIMELOCK
-        );
+        CommissionVault v2 = _newMigrationVault();
 
         bytes32[] memory hashes = new bytes32[](1);
         hashes[0] = keccak256(bytes("CODE_A"));
@@ -890,9 +938,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_migrateBalance() public {
-        CommissionVault v2 = new CommissionVault(
-            address(usdc), distributor, operator, guardian, MAX_CODE_DELTA, MAX_BATCH_DELTA, true, TIMELOCK, PAYOUT_TIMELOCK
-        );
+        CommissionVault v2 = _newMigrationVault();
 
         address oldVault = makeAddr("oldVault");
         usdc.mint(oldVault, 1000e6);
@@ -910,9 +956,7 @@ contract CommissionVaultTest is Test {
     }
 
     function test_finalizeMigration() public {
-        CommissionVault v2 = new CommissionVault(
-            address(usdc), distributor, operator, guardian, MAX_CODE_DELTA, MAX_BATCH_DELTA, true, TIMELOCK, PAYOUT_TIMELOCK
-        );
+        CommissionVault v2 = _newMigrationVault();
         assertFalse(v2.migrationFinalized());
 
         v2.finalizeMigration();
@@ -1002,8 +1046,9 @@ contract CommissionVaultTest is Test {
         uint256[] memory amounts = new uint256[](count);
 
         // Use very small amounts to stay within delta caps
-        CommissionVault largeVault =
-            new CommissionVault(address(usdc), distributor, operator, guardian, 1e6, 1000e6, false, TIMELOCK, PAYOUT_TIMELOCK);
+        CommissionVault largeVault = new CommissionVault(
+            address(usdc), distributor, operator, guardian, 1e6, 1000e6, false, TIMELOCK, PAYOUT_TIMELOCK
+        );
 
         for (uint256 i = 0; i < count; i++) {
             codes[i] = string(abi.encodePacked("C", vm.toString(i)));
@@ -1015,74 +1060,27 @@ contract CommissionVaultTest is Test {
         largeVault.proposeSettlement(codes, amounts);
     }
 
-    function test_processIncoming_noRevertWhenClaimedExceedsOwed() public {
-        // Deploy a migration vault where seedClaimed inflates totalClaimed > totalOwed
-        CommissionVault migrationVault = new CommissionVault(
-            address(usdc),
-            distributor,
-            operator,
-            guardian,
-            MAX_CODE_DELTA,
-            MAX_BATCH_DELTA,
-            true, // isMigrationTarget
-            TIMELOCK, PAYOUT_TIMELOCK
-        );
-
-        // Fund and seed claims
-        usdc.mint(address(migrationVault), 1000e6);
-        bytes32[] memory hashes = new bytes32[](1);
-        hashes[0] = keccak256(bytes("code1"));
-        uint256[] memory amounts = new uint256[](1);
-        amounts[0] = 500e6;
-        address[] memory payouts = new address[](1);
-        payouts[0] = affiliate1;
-        migrationVault.seedClaimed(hashes, amounts, payouts);
-        migrationVault.finalizeMigration();
-
-        // totalClaimed = 500e6, totalOwed = 0 → mustRetain should be 0, not underflow
-        // All 1000e6 is surplus and should be forwarded
+    function test_processIncoming_forwardsFullBalanceAfterPaidImport() public {
+        CommissionVault target = _seedPaidCode();
+        target.finalizeMigration();
+        usdc.mint(address(target), 1000e6);
         vm.prank(operator);
-        migrationVault.processIncoming();
-
-        // Distributor received the full balance as surplus
+        target.processIncoming();
         assertEq(usdc.balanceOf(distributor), 1000e6);
-        assertEq(usdc.balanceOf(address(migrationVault)), 0);
+        assertEq(usdc.balanceOf(address(target)), 0);
     }
 
     function test_rescueToken_duringMigrationWindow() public {
-        // Deploy a new vault with isMigrationTarget = true
-        CommissionVault migrationVault = new CommissionVault(
-            address(usdc),
-            distributor,
-            operator,
-            guardian,
-            MAX_CODE_DELTA,
-            MAX_BATCH_DELTA,
-            true, // isMigrationTarget
-            TIMELOCK, PAYOUT_TIMELOCK
-        );
-
-        // Fund it with USDC
-        usdc.mint(address(migrationVault), 1000e6);
-
-        // Seed claims (bumps totalClaimed without totalOwed)
-        bytes32[] memory hashes = new bytes32[](1);
-        hashes[0] = keccak256(bytes("code1"));
-        uint256[] memory amounts = new uint256[](1);
-        amounts[0] = 500e6;
-        address[] memory payouts = new address[](1);
-        payouts[0] = affiliate1;
-        migrationVault.seedClaimed(hashes, amounts, payouts);
-
-        // Now totalClaimed = 500e6, totalOwed = 0
-        // rescueToken should not revert — should allow rescuing surplus
-        migrationVault.rescueToken(address(usdc), address(this), 500e6);
+        CommissionVault target = _seedPaidCode();
+        usdc.mint(address(target), 1000e6);
+        target.rescueToken(address(usdc), address(this), 500e6);
+        assertEq(usdc.balanceOf(address(target)), 500e6);
+        assertEq(usdc.balanceOf(address(this)), 500e6);
+        assertEq(target.requiredReserve(), 0);
     }
 
     function test_seedClaimed_keepsReserveAfterActivation() public {
-        CommissionVault v2 = new CommissionVault(
-            address(usdc), distributor, operator, guardian, MAX_CODE_DELTA, MAX_BATCH_DELTA, true, TIMELOCK, PAYOUT_TIMELOCK
-        );
+        CommissionVault v2 = _newMigrationVault();
 
         // REF already claimed 100 in the old vault; OLD is fully paid and inactive.
         bytes32[] memory hashes = new bytes32[](2);
@@ -1123,6 +1121,145 @@ contract CommissionVaultTest is Test {
     }
 
     // ── registerCode ────────────────────────────────────────
+
+    function _assertPublicRegistrationClosed() private {
+        assertFalse(vault.publicRegistrationEnabled());
+        vm.startPrank(affiliate1);
+        vm.expectRevert(ICommissionVault.PublicRegistrationDisabled.selector);
+        vault.registerCode("partner");
+        vm.expectRevert(ICommissionVault.PublicRegistrationDisabled.selector);
+        vault.registerCode("partner", affiliate2);
+        vm.stopPrank();
+    }
+
+    function test_publicRegistration_closedByDefault() public {
+        _assertPublicRegistrationClosed();
+        assertEq(vault.registeredCodeCount(), 0);
+        vault.ownerRegisterCode("partner", affiliate2);
+        assertEq(vault.payoutAddress(keccak256("partner")), affiliate2);
+    }
+
+    function test_publicRegistration_pauseTakesPrecedenceWhenClosed() public {
+        vm.prank(guardian);
+        vault.pause();
+
+        vm.prank(affiliate1);
+        vm.expectRevert(ICommissionVault.Paused.selector);
+        vault.registerCode("partner");
+    }
+
+    function test_publicRegistration_onlyOwnerCanChangeIt() public {
+        vm.prank(operator);
+        vm.expectRevert(ICommissionVault.NotOwner.selector);
+        vault.setPublicRegistrationEnabled(true);
+
+        vault.setPublicRegistrationEnabled(true);
+        vm.prank(guardian);
+        vm.expectRevert(ICommissionVault.NotOwner.selector);
+        vault.setPublicRegistrationEnabled(false);
+    }
+
+    function test_publicRegistration_ownerCanOpenCloseAndReopen() public {
+        vm.expectEmit(false, false, false, true);
+        emit ICommissionVault.PublicRegistrationChanged(true);
+        vault.setPublicRegistrationEnabled(true);
+        assertTrue(vault.publicRegistrationEnabled());
+
+        vm.expectEmit(false, false, false, true);
+        emit ICommissionVault.PublicRegistrationChanged(false);
+        vault.setPublicRegistrationEnabled(false);
+        _assertPublicRegistrationClosed();
+
+        vault.setPublicRegistrationEnabled(true);
+        vm.prank(affiliate1);
+        vault.registerCode("partner", affiliate2);
+        assertEq(vault.payoutAddress(keccak256("partner")), affiliate2);
+    }
+
+    function test_publicRegistration_closingKeepsExistingCodesLive() public {
+        vault.setPublicRegistrationEnabled(true);
+        vm.prank(affiliate1);
+        vault.registerCode("existing");
+        vault.setPublicRegistrationEnabled(false);
+
+        vm.prank(affiliate1);
+        vault.changePayoutAddress("existing", affiliate2);
+        _singleSettlement("existing", affiliate2, 10e6);
+        usdc.mint(address(vault), 10e6);
+        vm.prank(affiliate2);
+        vault.claim("existing");
+        assertEq(usdc.balanceOf(affiliate2), 10e6);
+    }
+
+    function test_activateSettlement_laterSettlementPreservesPayoutChange() public {
+        _singleSettlement("mycode", affiliate1, 10e6);
+
+        vm.prank(affiliate1);
+        vault.changePayoutAddress("mycode", affiliate2);
+
+        _singleSettlement("mycode", affiliate3, 20e6);
+
+        assertEq(vault.payoutAddress(keccak256(bytes("mycode"))), affiliate2);
+    }
+
+    function test_ownerRegisterCode_bindsUnboundCode() public {
+        bytes32 codeHash = keccak256(bytes("c"));
+        vm.expectEmit(true, true, false, true);
+        emit ICommissionVault.CodeRegistered(codeHash, "c", affiliate1);
+
+        vault.ownerRegisterCode("c", affiliate1);
+        assertEq(vault.payoutAddress(codeHash), affiliate1);
+    }
+
+    function test_ownerRegisterCode_revertsOnZeroPayout() public {
+        vm.expectRevert(ICommissionVault.ZeroPayout.selector);
+        vault.ownerRegisterCode("c", address(0));
+    }
+
+    function test_ownerRegisterCode_revertsWhenNotOwner() public {
+        vm.prank(affiliate1);
+        vm.expectRevert(ICommissionVault.NotOwner.selector);
+        vault.ownerRegisterCode("c", affiliate1);
+    }
+
+    function test_ownerRegisterCode_worksWhileSettlementPending() public {
+        // Admin can bind a code even with a settlement in flight — settlement never
+        // touches the payout, so the admin registration stands.
+        string[] memory codes = new string[](1);
+        codes[0] = "c";
+        uint256[] memory amounts = new uint256[](1);
+        amounts[0] = 10e6;
+        vm.prank(operator);
+        vault.proposeSettlement(codes, amounts);
+
+        vault.ownerRegisterCode("c", affiliate1);
+        assertEq(vault.payoutAddress(keccak256(bytes("c"))), affiliate1);
+
+        vm.warp(block.timestamp + vault.settlementTimelock());
+        vault.activateSettlement();
+        assertEq(vault.payoutAddress(keccak256(bytes("c"))), affiliate1);
+    }
+
+    function test_ownerRegisterCode_worksWhenPaused() public {
+        vm.prank(guardian);
+        vault.pause();
+
+        vault.ownerRegisterCode("c", affiliate1);
+        assertEq(vault.payoutAddress(keccak256(bytes("c"))), affiliate1);
+    }
+}
+
+contract CommissionVaultPublicRegistrationTest is CommissionVaultFixture {
+    using stdStorage for StdStorage;
+
+    function setUp() public override {
+        super.setUp();
+        vault.setPublicRegistrationEnabled(true);
+    }
+
+    function _craftUnboundValueBearingCode(bytes32 codeHash, uint256 amount) private {
+        stdstore.target(address(vault)).sig("cumulativeAmount(bytes32)").with_key(codeHash).checked_write(amount);
+    }
 
     function test_registerCode_bindsPayoutToSender() public {
         vm.prank(affiliate1);
@@ -1366,17 +1503,6 @@ contract CommissionVaultTest is Test {
         assertEq(usdc.balanceOf(affiliate1), 10e6);
     }
 
-    function test_activateSettlement_laterSettlementPreservesPayoutChange() public {
-        _singleSettlement("mycode", affiliate1, 10e6);
-
-        vm.prank(affiliate1);
-        vault.changePayoutAddress("mycode", affiliate2);
-
-        _singleSettlement("mycode", affiliate3, 20e6);
-
-        assertEq(vault.payoutAddress(keccak256(bytes("mycode"))), affiliate2);
-    }
-
     function test_activateSettlement_ignoresProposedAddress() public {
         vm.prank(affiliate1);
         vault.registerCode("mycode");
@@ -1431,9 +1557,8 @@ contract CommissionVaultTest is Test {
         vm.prank(operator);
         vault.proposeSettlement(codes, amounts);
 
-        uint256 maxTimelock = vault.payoutTimelock() > vault.settlementTimelock()
-            ? vault.payoutTimelock()
-            : vault.settlementTimelock();
+        uint256 maxTimelock =
+            vault.payoutTimelock() > vault.settlementTimelock() ? vault.payoutTimelock() : vault.settlementTimelock();
         vm.warp(block.timestamp + maxTimelock);
 
         vault.activatePayoutChange("mycode");
@@ -1470,15 +1595,6 @@ contract CommissionVaultTest is Test {
         assertEq(vault.payoutAddress(keccak256(bytes("mycode"))), affiliate3);
     }
 
-    function test_ownerRegisterCode_bindsUnboundCode() public {
-        bytes32 codeHash = keccak256(bytes("c"));
-        vm.expectEmit(true, true, false, true);
-        emit ICommissionVault.CodeRegistered(codeHash, "c", affiliate1);
-
-        vault.ownerRegisterCode("c", affiliate1);
-        assertEq(vault.payoutAddress(codeHash), affiliate1);
-    }
-
     function test_ownerRegisterCode_revertsWhenAlreadyBound() public {
         vm.prank(affiliate1);
         vault.registerCode("c");
@@ -1486,44 +1602,9 @@ contract CommissionVaultTest is Test {
         vm.expectRevert(ICommissionVault.AlreadyRegistered.selector);
         vault.ownerRegisterCode("c", affiliate2);
     }
+}
 
-    function test_ownerRegisterCode_revertsOnZeroPayout() public {
-        vm.expectRevert(ICommissionVault.ZeroPayout.selector);
-        vault.ownerRegisterCode("c", address(0));
-    }
-
-    function test_ownerRegisterCode_revertsWhenNotOwner() public {
-        vm.prank(affiliate1);
-        vm.expectRevert(ICommissionVault.NotOwner.selector);
-        vault.ownerRegisterCode("c", affiliate1);
-    }
-
-    function test_ownerRegisterCode_worksWhileSettlementPending() public {
-        // Admin can bind a code even with a settlement in flight — settlement never
-        // touches the payout, so the admin registration stands.
-        string[] memory codes = new string[](1);
-        codes[0] = "c";
-        uint256[] memory amounts = new uint256[](1);
-        amounts[0] = 10e6;
-        vm.prank(operator);
-        vault.proposeSettlement(codes, amounts);
-
-        vault.ownerRegisterCode("c", affiliate1);
-        assertEq(vault.payoutAddress(keccak256(bytes("c"))), affiliate1);
-
-        vm.warp(block.timestamp + vault.settlementTimelock());
-        vault.activateSettlement();
-        assertEq(vault.payoutAddress(keccak256(bytes("c"))), affiliate1);
-    }
-
-    function test_ownerRegisterCode_worksWhenPaused() public {
-        vm.prank(guardian);
-        vault.pause();
-
-        vault.ownerRegisterCode("c", affiliate1);
-        assertEq(vault.payoutAddress(keccak256(bytes("c"))), affiliate1);
-    }
-
+contract CommissionVaultReserveTest is CommissionVaultFixture {
     // ── requiredReserve ────────────────────────────────────
 
     function test_requiredReserve_zeroWhenNothingOwed() public view {
@@ -1547,21 +1628,13 @@ contract CommissionVaultTest is Test {
         assertEq(vault.requiredReserve(), 0);
     }
 
-    function test_requiredReserve_zeroWhenClaimedExceedsOwed() public {
-        // Migration seeding can leave totalClaimed > totalOwed; reserve must floor at 0.
-        CommissionVault migrationVault = new CommissionVault(
-            address(usdc), distributor, operator, guardian, MAX_CODE_DELTA, MAX_BATCH_DELTA, true, TIMELOCK, PAYOUT_TIMELOCK
-        );
-        bytes32[] memory hashes = new bytes32[](1);
-        hashes[0] = keccak256(bytes("CODE_A"));
-        uint256[] memory amounts = new uint256[](1);
-        amounts[0] = 500e6;
-        address[] memory payouts = new address[](1);
-        payouts[0] = affiliate1;
-        migrationVault.seedClaimed(hashes, amounts, payouts);
-        migrationVault.finalizeMigration();
-
-        assertEq(migrationVault.requiredReserve(), 0);
+    function test_requiredReserve_zeroAfterPaidImport() public {
+        CommissionVault target = _seedPaidCode();
+        target.finalizeMigration();
+        assertEq(target.totalOwed(), 500e6);
+        assertEq(target.totalClaimed(), 500e6);
+        assertEq(target.getClaimable("CODE_A"), 0);
+        assertEq(target.requiredReserve(), 0);
     }
 
     function test_requiredReserve_includesPendingSettlement() public {

@@ -15,9 +15,9 @@ CONFIG="$ROOT/deployments/staging.json"
 CHAIN_ID=8453
 ZERO=0x0000000000000000000000000000000000000000
 
-die() { echo "error: $*" >&2; exit 1; }
+# shellcheck source=bindings.sh
+source "$STAGING/script/bindings.sh"
 log() { echo "==> $*" >&2; }
-lower() { tr '[:upper:]' '[:lower:]' <<<"$1"; }
 cfg() { jq -er "$1" "$CONFIG"; }
 
 TARGET="${1:-}"
@@ -121,8 +121,6 @@ send() {
   echo "$hash $*" >>"$TX_LOG"
   echo "$hash"
 }
-call() { cast call --rpc-url "$RPC_URL" "$@" | awk '{print $1}'; }
-expect() { [[ "$(lower "$2")" == "$(lower "$3")" ]] || die "check failed: $1 is $2, expected $3"; }
 latest_timestamp() { cast block latest --field timestamp --rpc-url "$RPC_URL"; }
 tx_block() { cast receipt "$1" blockNumber --rpc-url "$RPC_URL"; }
 broadcast_block() {
@@ -314,7 +312,18 @@ deploy_executor_and_distributor() {
   DISTRIBUTOR="$(jq -er .distributor "$WORK/xmetro/deployments/$CHAIN_ID/metro-distributor-v1.json")"
 }
 
-# verify_distributor <xMETRO> <CommissionVault> <forwarder>, after the owner batch.
+bind_distributor() {
+  local xmetro="$1" vault="$2"
+  log "owner batch from DeployMetroDistributor"
+  send "$vault" "setDistributor(address)" "$DISTRIBUTOR" >/dev/null
+  send "$DISTRIBUTOR" "setCommissionVault(address)" "$vault" >/dev/null
+  if [[ "$DISTRIBUTOR_MAX_COMMISSION_SPLIT_BPS" != 0 ]]; then
+    send "$DISTRIBUTOR" "setMaxCommissionSplitBps(uint16)" "$DISTRIBUTOR_MAX_COMMISSION_SPLIT_BPS" >/dev/null
+  fi
+  send "$xmetro" "setRewardDistributor(address)" "$DISTRIBUTOR" >/dev/null
+  send "$SWAP_EXECUTOR" "setCaller(address,bool)" "$DISTRIBUTOR" true >/dev/null
+}
+
 verify_distributor() {
   local xmetro="$1" vault="$2" forwarder="$3"
   expect "xMETRO.rewardDistributor" "$(call "$xmetro" "rewardDistributor()(address)")" "$DISTRIBUTOR"
@@ -334,26 +343,22 @@ verify_distributor() {
 # Replaces MetroDistributorV1 on the current system. xMETRO, the CommissionVault and the forwarder stay and are rebound.
 deploy_distributor() {
   build_trees
-  local usdc xmetro vault forwarder old
+  local usdc xmetro vault forwarder old old_executor
   usdc="$(cfg .fixtures.tokens.TestUSDC.address)"
   xmetro="$(cfg .system.contracts.xMETRO.address)"
   vault="$(cfg .system.contracts.CommissionVault.address)"
   forwarder="$(cfg .system.contracts.RateLimitedForwarder.address)"
   old="$(cfg .system.contracts.MetroDistributorV1.address)"
+  old_executor="$(cfg .system.contracts.SwapExecutor.address)"
   expect "xMETRO.rewardDistributor before the swap" "$(call "$xmetro" "rewardDistributor()(address)")" "$old"
+  expect "MetroDistributorV1.swapExecutor before the swap" "$(call "$old" "swapExecutor()(address)")" "$old_executor"
 
   deploy_executor_and_distributor "$xmetro" "$vault" "$forwarder"
   local distributor="$DISTRIBUTOR" swap_executor="$SWAP_EXECUTOR"
 
-  log "owner batch from DeployMetroDistributor"
-  send "$vault" "setDistributor(address)" "$distributor" >/dev/null
-  send "$distributor" "setCommissionVault(address)" "$vault" >/dev/null
-  if [[ "$DISTRIBUTOR_MAX_COMMISSION_SPLIT_BPS" != 0 ]]; then
-    send "$distributor" "setMaxCommissionSplitBps(uint16)" "$DISTRIBUTOR_MAX_COMMISSION_SPLIT_BPS" >/dev/null
-  fi
-  send "$xmetro" "setRewardDistributor(address)" "$distributor" >/dev/null
+  bind_distributor "$xmetro" "$vault"
+  replace_shared_vault_executor "$vault" "$old_executor" "$swap_executor"
   send "$forwarder" "setRecipient(address)" "$distributor" >/dev/null
-  send "$swap_executor" "setCaller(address,bool)" "$distributor" true >/dev/null
 
   # The forwarder no longer pays the old distributor, so what it still holds is final.
   local stranded
@@ -468,15 +473,10 @@ deploy_system() {
   expect "RateLimitedForwarder.owner" "$(call "$forwarder" "owner()(address)")" "$OWNER"
   expect "RateLimitedForwarder.paused" "$(call "$forwarder" "paused()(bool)")" true
 
-  log "owner batch from DeployMetroDistributor"
-  send "$vault" "setDistributor(address)" "$distributor" >/dev/null
-  send "$distributor" "setCommissionVault(address)" "$vault" >/dev/null
-  if [[ "$DISTRIBUTOR_MAX_COMMISSION_SPLIT_BPS" != 0 ]]; then
-    send "$distributor" "setMaxCommissionSplitBps(uint16)" "$DISTRIBUTOR_MAX_COMMISSION_SPLIT_BPS" >/dev/null
-  fi
   send "$distributor" "setForwarder(address)" "$forwarder" >/dev/null
-  send "$xmetro" "setRewardDistributor(address)" "$distributor" >/dev/null
-  send "$swap_executor" "setCaller(address,bool)" "$distributor" true >/dev/null
+  bind_distributor "$xmetro" "$vault"
+  bind_vault_executor "$vault" "$swap_executor" "$xmetro" true
+  send "$vault" "setPayoutTokenAllowed(address,bool)" "$xmetro" true >/dev/null
   send "$forwarder" "unpause()" >/dev/null
 
   log "staging extras: Maple mock permission for the new adapter, METRO/USDC pool, forwarder funding"
@@ -499,6 +499,8 @@ deploy_system() {
   expect "xMETRO.deFiAdapter" "$(call "$xmetro" "deFiAdapter()(address)")" "$proxy"
   expect "RateLimitedForwarder.paused after unpause" "$(call "$forwarder" "paused()(bool)")" false
   expect "METRO.isMinter(owner)" "$(call "$metro" "isMinter(address)(bool)" "$OWNER")" false
+  expect "CommissionVault.payoutTokenAllowed" "$(call "$vault" "payoutTokenAllowed(address)(bool)" "$xmetro")" true
+  expect "CommissionVault.publicRegistrationEnabled" "$(call "$vault" "publicRegistrationEnabled()(bool)")" false
   local artifact="$WORK/xmetro/out-deploy/xMETRO.sol/xMETRO.json"
   expect "xMETRO runtime code" "$(mask_immutables "$(cast code "$xmetro" --rpc-url "$RPC_URL")" "$artifact")" \
     "$(mask_immutables "$(jq -r .deployedBytecode.object "$artifact")" "$artifact")"

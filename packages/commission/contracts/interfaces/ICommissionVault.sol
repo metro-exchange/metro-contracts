@@ -9,6 +9,14 @@ interface ICommissionVault {
         uint40 effectiveAt;
     }
 
+    /// @dev The USDC input is exact. For xMETRO the swap minimum is in METRO.
+    struct ConversionQuote {
+        address token;
+        uint256 usdcIn;
+        uint256 minAmountOut;
+        uint256 deadline;
+    }
+
     // ── Views ──────────────────────────────────────────────────
     function entitlements(bytes32 codeHash) external view returns (address payoutAddress, uint256 cumulativeAmount);
     function payoutAddress(bytes32 codeHash) external view returns (address);
@@ -22,11 +30,27 @@ interface ICommissionVault {
     function maxCodeDelta() external view returns (uint256);
     function maxBatchDelta() external view returns (uint256);
     function migrationFinalized() external view returns (bool);
+    function migrationRevision() external view returns (uint256);
+    function paused() external view returns (bool);
+    function publicRegistrationEnabled() external view returns (bool);
+    function registeredCodeCount() external view returns (uint256);
+    function payoutTokenOverrideCount() external view returns (uint256);
     function settlementTimelock() external view returns (uint256);
     function payoutTimelock() external view returns (uint256);
     function requiredReserve() external view returns (uint256);
     function requiredTopUp() external view returns (uint256);
     function usdc() external view returns (IERC20);
+    function swapExecutor() external view returns (address);
+    function xMetro() external view returns (address);
+    function payoutTokenAllowed(address token) external view returns (bool);
+    function payoutTokenMinAmount(address token) external view returns (uint256);
+    function payoutTokenPreference(bytes32 codeHash) external view returns (address);
+    function payoutTokenOverride(bytes32 codeHash) external view returns (address);
+    function payoutToken(bytes32 codeHash) external view returns (address);
+    function previewConversion(string[] calldata codes, address token)
+        external
+        view
+        returns (uint256 usdcIn, bool[] memory eligible);
 
     function getClaimable(string calldata code) external view returns (uint256);
     function getEntitlement(string calldata code)
@@ -37,6 +61,7 @@ interface ICommissionVault {
     // ── Operator ───────────────────────────────────────────────
     function proposeSettlement(string[] calldata codes, uint256[] calldata cumulativeAmounts) external;
     function processIncoming() external;
+    function convertEligible(string[] calldata codes, ConversionQuote calldata quote, bytes calldata swapData) external;
 
     // ── Anyone (after timelock) ────────────────────────────────
     function activateSettlement() external;
@@ -49,6 +74,8 @@ interface ICommissionVault {
 
     // ── Affiliate: self-service payout change ──────────────────
     function changePayoutAddress(string calldata code, address newPayout) external;
+    function setPayoutToken(string calldata code, address token) external;
+    function claimConverted(string calldata code, ConversionQuote calldata quote, bytes calldata swapData) external;
 
     // ── Operator / Guardian / Owner ────────────────────────────
     function distributeEligible(string[] calldata codes) external;
@@ -60,16 +87,23 @@ interface ICommissionVault {
 
     // ── Owner ──────────────────────────────────────────────────
     function unpause() external;
+    /// @notice Opens or closes both registerCode overloads. New vaults start closed.
+    function setPublicRegistrationEnabled(bool enabled) external;
     function ownerSetPayoutAddress(string calldata code, address newPayout) external;
     function ownerRegisterCode(string calldata code, address payout) external;
     function ownerDistribute(string[] calldata codes) external;
     function setOperator(address newOperator) external;
     function setGuardian(address newGuardian) external;
     function setDistributor(address newDistributor) external;
+    function setSwapExecutor(address executor, address xMetro_) external;
+    function setPayoutTokenAllowed(address token, bool allowed) external;
+    function setPayoutTokenMinAmount(address token, uint256 newMinAmount) external;
+    function ownerSetPayoutToken(string calldata code, address token) external;
     function setMinClaimAmount(uint256 newMinClaimAmount) external;
     function setMaxCodeDelta(uint256 newMaxCodeDelta) external;
     function setMaxBatchDelta(uint256 newMaxBatchDelta) external;
     function seedClaimed(bytes32[] calldata codeHashes, uint256[] calldata amounts, address[] calldata payouts) external;
+    function seedFromVault(ICommissionVault source, bytes32[] calldata codeHashes) external;
     function migrateBalance(address oldVault, uint256 amount) external;
     function finalizeMigration() external;
     function rescueToken(address token, address to, uint256 amount) external;
@@ -92,6 +126,8 @@ interface ICommissionVault {
     error NoPendingSettlement();
     error NoPendingChange();
     error MigrationAlreadyFinalized();
+    error InvalidMigrationSource();
+    error IncompleteMigration();
     error LengthMismatch();
     error CodeNotOnChain();
     error AlreadyRegistered();
@@ -105,6 +141,7 @@ interface ICommissionVault {
     error PendingSettlementExists();
     error PayoutTimelockTooShort();
     error Paused();
+    error PublicRegistrationDisabled();
     error NothingToClaim();
     error NotPendingOwner();
     error NotOwner();
@@ -123,6 +160,17 @@ interface ICommissionVault {
     error BelowMinimumClaim();
     error AlreadyOwner();
     error AlreadyKnown();
+    error ZeroPayoutToken();
+    error PayoutTokenNotAllowed();
+    error PaidInToken();
+    error PaidInUsdc();
+    error NoSwapExecutor();
+    error InvalidSwapExecutor();
+    error InvalidPayoutToken();
+    error QuoteMismatch();
+    error QuoteExpired();
+    error ConversionAccountingMismatch();
+    error SlippageExceeded();
 
     // ── Events ─────────────────────────────────────────────────
     event SettlementProposed(uint256 activationTime, uint256 codeCount, uint256 totalIncrease);
@@ -141,13 +189,16 @@ interface ICommissionVault {
     event MigrationFinalized();
     event PauseChanged(bool paused);
     event ClaimedSeeded(bytes32 indexed codeHash, address indexed payout, uint256 amount);
+    event CodeMigrated(
+        address indexed source, bytes32 indexed codeHash, address indexed payout, uint256 cumulative, uint256 paid
+    );
     event BalanceMigrated(address indexed oldVault, uint256 amount);
     event OwnershipTransferProposed(address indexed currentOwner, address indexed pendingOwner);
     event OwnershipTransferred(address indexed previousOwner, address indexed newOwner);
 
-    // Self-service on-chain code registration (ENG-2402)
-    // `payout` is the address the code is bound to — the custom payout when one is
-    // supplied to registerCode, otherwise the registering wallet. Not necessarily the sender.
+    // Code registration
+    event PublicRegistrationChanged(bool enabled);
+    // The payout wallet can differ from the sender, including for owner registrations.
     event CodeRegistered(bytes32 indexed codeHash, string code, address indexed payout);
 
     // Payout address changes
@@ -165,4 +216,11 @@ interface ICommissionVault {
     // codes not paid (unbound, pending payout change, zero owed, or below
     // minClaimAmount).
     event EligibleDistribution(address indexed caller, uint256 paidCount, uint256 totalPaid, uint256 skippedCount);
+
+    event SwapExecutorSet(address executor, address xMetro);
+    event PayoutTokenAllowed(address indexed token, bool allowed);
+    event PayoutTokenMinAmountUpdated(address indexed token, uint256 oldAmount, uint256 newAmount);
+    event PayoutTokenSet(bytes32 indexed codeHash, address token);
+    event PayoutTokenOverridden(bytes32 indexed codeHash, address token);
+    event CommissionsConverted(address indexed token, uint256 codeCount, uint256 usdcIn, uint256 amountDelivered);
 }

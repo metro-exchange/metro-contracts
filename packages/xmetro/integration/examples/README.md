@@ -38,6 +38,24 @@ const data = buildV2ExecutionData([config.tokens.TestUSDC, config.tokens.TestUSD
 
 These are integration examples, not a deployment script or a promise that an external protocol accepts a given token or route. Review a quoted route, deadlines, minimum output and network before any transaction.
 
+## Prepare xMETRO commission payouts
+
+`prepareXMetroCommissions(signer, config, candidates, getQuote)` in [backend-actions.mjs](backend-actions.mjs) prepares one page for the vault operator. Set `contracts.CommissionVault`, `contracts.xMETRO`, `contracts.METRO` and `tokens.USDC` (or `tokens.TestUSDC`) in the verified config. Complete the [vault setup](../../../commission/README.md#owner-setup) first.
+
+Pass code strings and a pricing callback. The helper calls `previewConversion` once per page at the same block as the asset checks. The vault selects eligible codes, counts duplicates once and supplies the exact USDC input for the METRO quote. The swap receiver is the vault's SwapExecutor. Return `{ usdcIn, minAmountOut, deadline, swapData }` from the same quote. Use METRO units for the minimum and Unix seconds for the expiry.
+
+```js
+import { prepareXMetroCommissions } from './backend-actions.mjs';
+
+const page = await prepareXMetroCommissions(operator, config, codes, async request => {
+  const { tokenIn, tokenOut, usdcIn, receiver, blockTag } = request;
+  return quoteService.exactInput({ tokenIn, tokenOut, usdcIn, receiver, blockTag });
+});
+if (page) console.log(page.codes, page.quote, page.estimatedGas.toString(), page.transaction);
+```
+
+An empty page returns `null`. A successful simulation returns an unsigned transaction. Rebuild and reprice after any input change or failed simulation. The caller handles scheduling, signing and receipt checks.
+
 ## Read and exit a position
 
 Use decimal strings or ethers BigNumber values for IDs; do not convert large IDs through JavaScript Number.
