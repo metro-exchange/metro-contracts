@@ -7,6 +7,7 @@ const coreAbi = JSON.parse(await readFile(new URL('../abi/xMETRO.json', import.m
 const adapterAbi = JSON.parse(await readFile(new URL('../abi/XMetroDeFiAdapter.json', import.meta.url)));
 const distributorAbi = JSON.parse(await readFile(new URL('../abi/RewardDistributor.json', import.meta.url)));
 const metroDistributorAbi = JSON.parse(await readFile(new URL('../abi/MetroDistributorV1.json', import.meta.url)));
+const commissionVaultAbi = JSON.parse(await readFile(new URL('../abi/CommissionVault.json', import.meta.url)));
 const tokenAbi = [
   'function allowance(address owner,address spender) view returns (uint256)',
   'function approve(address spender,uint256 amount) returns (bool)'
@@ -49,6 +50,35 @@ export async function readRevenueDistributions(provider, config, fromBlock, toBl
   const distributorAddress = address(config.contracts.MetroDistributor, 'MetroDistributor');
   const distributor = new ethers.Contract(distributorAddress, metroDistributorAbi, provider);
   return distributor.queryFilter(distributor.filters.Distributed(), fromBlock, toBlock);
+}
+
+export async function prepareXMetroCommissions(signer, config, candidates, getQuote) {
+  await assertChain(signer, config);
+  if (!Array.isArray(candidates)) throw new Error('Expected one page of codes');
+  if (!candidates.length) return null;
+  const vault = new ethers.Contract(address(config.contracts.CommissionVault, 'CommissionVault'), commissionVaultAbi, signer);
+  const token = address(config.contracts.xMETRO, 'xMETRO');
+  const core = new ethers.Contract(token, coreAbi.filter(entry => entry.name === 'METRO'), signer);
+  const blockTag = await signer.provider.getBlockNumber();
+  const at = { blockTag };
+  const [staking, tokenIn, tokenOut, receiver, [usdcIn, eligible]] = await Promise.all([
+    vault.xMetro(at), vault.usdc(at), core.METRO(at), vault.swapExecutor(at), vault.previewConversion(candidates, token, at)
+  ]);
+  if (staking !== token || tokenIn !== address(config.tokens.TestUSDC ?? config.tokens.USDC, 'USDC')
+      || tokenOut !== address(config.contracts.METRO, 'METRO')) throw new Error('Commission vault asset mismatch');
+  if (receiver === ethers.constants.AddressZero) throw new Error('xMETRO conversion disabled');
+
+  const codes = candidates.filter((_, index) => eligible[index]);
+  if (!codes.length) return null;
+
+  const price = await getQuote({ tokenIn, tokenOut, usdcIn, receiver, blockTag });
+  if (!usdcIn.eq(price.usdcIn)) throw new Error('Quote input does not match eligible USDC');
+  const quote = { token, usdcIn, minAmountOut: price.minAmountOut, deadline: price.deadline };
+  const args = [codes, quote, price.swapData];
+  await vault.callStatic.convertEligible(...args);
+  const estimatedGas = await vault.estimateGas.convertEligible(...args);
+  const transaction = await vault.populateTransaction.convertEligible(...args);
+  return { codes, quote, estimatedGas, transaction };
 }
 
 export async function eligibleAutoUsers(provider, config, strategyId, candidates) {

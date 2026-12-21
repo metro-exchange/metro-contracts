@@ -136,6 +136,17 @@ contract CommissionVaultPayoutChangeTest is Test {
         vault.changePayoutAddress(CODE_A, newPayout);
     }
 
+    function test_changePayoutAddress_checksNewAddressBeforePendingRecovery() public {
+        vault.ownerSetPayoutAddress(CODE_A, otherAffiliate);
+
+        vm.startPrank(affiliate);
+        vm.expectRevert(ICommissionVault.ZeroAddress.selector);
+        vault.changePayoutAddress(CODE_A, address(0));
+        vm.expectRevert(ICommissionVault.SameAddress.selector);
+        vault.changePayoutAddress(CODE_A, affiliate);
+        vm.stopPrank();
+    }
+
     function test_changePayoutAddress_revertsWhenPaused() public {
         vm.prank(guardian);
         vault.pause();
@@ -480,7 +491,15 @@ contract CommissionVaultPayoutChangeTest is Test {
     function test_constructor_revertsShortPayoutTimelock() public {
         vm.expectRevert(ICommissionVault.PayoutTimelockTooShort.selector);
         new CommissionVault(
-            address(usdc), distributor, operator, guardian, MAX_CODE_DELTA, MAX_BATCH_DELTA, false, SETTLEMENT_TIMELOCK, 59
+            address(usdc),
+            distributor,
+            operator,
+            guardian,
+            MAX_CODE_DELTA,
+            MAX_BATCH_DELTA,
+            false,
+            SETTLEMENT_TIMELOCK,
+            59
         );
     }
 

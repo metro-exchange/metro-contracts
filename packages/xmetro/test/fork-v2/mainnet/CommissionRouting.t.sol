@@ -5,7 +5,7 @@ import {RewardDistributor} from "../../../src/RewardDistributor.sol";
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Vm} from "forge-std/Vm.sol";
-import {CommissionVault} from "./vendor/CommissionVault.sol";
+import {CommissionVault} from "@metro/commission/CommissionVault.sol";
 import {MainnetForkBase} from "./MainnetForkBase.sol";
 
 contract CommissionRoutingMainnetTest is MainnetForkBase {
