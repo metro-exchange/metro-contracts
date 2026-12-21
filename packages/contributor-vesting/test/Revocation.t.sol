@@ -5,14 +5,14 @@ import {VestingTestBase, Grant, Factory, MockXMetroDeFiAdapter} from "./VestingT
 import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
 
 contract RevocationTest is VestingTestBase {
-    function test_SafeCannotRedirectOrClaimVestedSharesAndRewardsAfterRevocation() public {
+    function test_SafeCannotClaimVestedSharesAndRewardsAfterRevocation() public {
         Grant a = fund(36_000 ether);
         deposit(36e6);
         vm.warp(CLIFF);
         vm.startPrank(safe);
         assertEq(factory.revoke(A), 30_000 ether);
-        vm.expectRevert(Grant.OnlyBeneficiary.selector);
-        factory.proposeBeneficiary(A, bob);
+        vm.expectRevert(Factory.InvalidBeneficiary.selector);
+        factory.proposeBeneficiary(A, safe);
         vm.expectRevert(Grant.OnlyBeneficiary.selector);
         a.release();
         vm.expectRevert(Grant.OnlyBeneficiary.selector);

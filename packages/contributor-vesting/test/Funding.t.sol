@@ -97,6 +97,8 @@ contract FundingTest is VestingTestBase {
         vm.expectRevert(Factory.InvalidBeneficiary.selector);
         factory.create(A, address(0), 1 ether, START);
         vm.expectRevert(Factory.InvalidBeneficiary.selector);
+        factory.create(A, safe, 1 ether, START);
+        vm.expectRevert(Factory.InvalidBeneficiary.selector);
         factory.create(A, address(factory), 1 ether, START);
         address a = factory.create(A, alice, 1 ether, START);
         vm.expectRevert(Factory.InvalidId.selector);

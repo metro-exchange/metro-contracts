@@ -10,7 +10,7 @@ contract RecoveryTest is VestingTestBase {
         Grant b = create(B, alice, 12_000 ether, START);
         configureAdapter();
         deposit(48e6);
-        vm.prank(alice);
+        vm.prank(safe);
         factory.proposeBeneficiary(A, bob);
         assertEq(a.pendingBeneficiary(), bob);
         assertEq(a.beneficiary(), alice);
@@ -40,8 +40,6 @@ contract RecoveryTest is VestingTestBase {
 
         vm.startPrank(alice);
         vm.expectRevert(Grant.OnlyBeneficiary.selector);
-        factory.proposeBeneficiary(A, operator);
-        vm.expectRevert(Grant.OnlyBeneficiary.selector);
         a.disableAutocompound();
         vm.expectRevert(Grant.OnlyBeneficiary.selector);
         a.release();
@@ -59,30 +57,32 @@ contract RecoveryTest is VestingTestBase {
         assertEq(usdc.balanceOf(bob), 36e6);
     }
 
-    function test_SafeCannotChooseOrCancelTheContributorsReplacementWallet() public {
-        Grant a = fund(1 ether);
-        vm.prank(safe);
-        vm.expectRevert(Grant.OnlyBeneficiary.selector);
-        factory.proposeBeneficiary(A, operator);
-        vm.prank(alice);
-        factory.proposeBeneficiary(A, bob);
-
+    function test_PendingRecoveryDoesNotBlockClaimsOrMoveVestedShares() public {
+        Grant a = fund(36_000 ether);
+        vm.warp(CLIFF);
         vm.startPrank(safe);
-        vm.expectRevert(Grant.OnlyBeneficiary.selector);
-        factory.proposeBeneficiary(A, operator);
-        vm.expectRevert(Grant.OnlyBeneficiary.selector);
-        factory.cancelRecovery(A);
+        factory.proposeBeneficiary(A, bob);
+        assertEq(factory.revoke(A), 30_000 ether);
         vm.expectRevert(Factory.NotPendingBeneficiary.selector);
         factory.acceptBeneficiary(A);
         vm.stopPrank();
+
         vm.prank(bob);
+        vm.expectRevert(Grant.OnlyBeneficiary.selector);
+        a.release();
+        vm.prank(alice);
+        assertEq(a.release(), 6000 ether);
+        vm.startPrank(bob);
         factory.acceptBeneficiary(A);
-        assertEq(a.beneficiary(), bob);
+        assertEq(a.release(), 0);
+        vm.stopPrank();
+        assertEq(core.balanceOf(alice), 6000 ether);
+        assertEq(core.balanceOf(safe), 30_000 ether);
     }
 
-    function test_BeneficiaryCanReplaceAndCancelAProposal() public {
+    function test_ProposalCanBeReplacedAndCancelled() public {
         Grant a = fund(1 ether);
-        vm.startPrank(alice);
+        vm.startPrank(safe);
         factory.proposeBeneficiary(A, bob);
         factory.proposeBeneficiary(A, operator);
         vm.stopPrank();
@@ -90,9 +90,9 @@ contract RecoveryTest is VestingTestBase {
         vm.expectRevert(Factory.NotPendingBeneficiary.selector);
         factory.acceptBeneficiary(A);
         assertEq(a.pendingBeneficiary(), operator);
-        vm.prank(alice);
+        vm.prank(safe);
         factory.cancelRecovery(A);
-        vm.prank(alice);
+        vm.prank(safe);
         vm.expectRevert(Factory.NoPendingRecovery.selector);
         factory.cancelRecovery(A);
         vm.prank(operator);
@@ -102,7 +102,7 @@ contract RecoveryTest is VestingTestBase {
         assertEq(a.beneficiary(), alice);
     }
 
-    function test_ContributorWalletChangeAfterRevocationPreservesEarlierPayoutsAndFrozenVesting() public {
+    function test_RecoveryAfterRevocationPreservesEarlierPayoutsAndFrozenVesting() public {
         factory = new Factory(safe, address(core), baseSchedule());
         Grant a = fund(3600 ether);
         configureAdapter();
@@ -113,7 +113,7 @@ contract RecoveryTest is VestingTestBase {
         vm.warp(START + 720);
         vm.prank(safe);
         factory.revoke(A);
-        changeWallet(A, alice, bob);
+        recover(A, bob);
         vm.warp(START + 1080);
         Grant.Summary memory row = a.summary();
         assertEq(row.revokedAt, START + 720);
@@ -136,11 +136,11 @@ contract RecoveryTest is VestingTestBase {
         Grant b = create(B, alice, 1 ether, START);
         Grant c = create("C", alice, 1 ether, START);
         Grant d = create("D", bob, 1 ether, START);
-        changeWallet(B, alice, bob);
+        recover(B, bob);
         assertEq(factory.grantAt(alice, 1), address(c));
-        changeWallet("C", alice, bob);
-        changeWallet("D", bob, alice);
-        changeWallet(B, bob, alice);
+        recover("C", bob);
+        recover("D", alice);
+        recover(B, alice);
         assertEq(factory.grantCount(alice), 3);
         assertEq(factory.grantAt(alice, 0), address(a));
         assertEq(factory.grantAt(alice, 1), address(d));
@@ -148,7 +148,7 @@ contract RecoveryTest is VestingTestBase {
         assertEq(factory.grantCount(bob), 1);
         assertEq(factory.grantAt(bob, 0), address(c));
 
-        changeWallet("D", alice, bob);
+        recover("D", bob);
         assertEq(factory.grantCount(alice), 2);
         assertEq(factory.grantAt(alice, 0), address(a));
         assertEq(factory.grantAt(alice, 1), address(b));
@@ -157,13 +157,15 @@ contract RecoveryTest is VestingTestBase {
         assertEq(factory.grantAt(bob, 1), address(d));
     }
 
-    function test_WalletChangeRequiresCurrentBeneficiaryAndValidWalletsAndIds() public {
+    function test_OnlyAdminCanProposeOrCancelAndOnlyForValidWalletsAndIds() public {
         Grant a = fund(1 ether);
-        vm.expectRevert(Grant.OnlyBeneficiary.selector);
-        factory.proposeBeneficiary(A, bob);
-        vm.expectRevert(Grant.OnlyBeneficiary.selector);
-        factory.cancelRecovery(A);
         vm.startPrank(alice);
+        vm.expectRevert(Factory.OnlyAdmin.selector);
+        factory.proposeBeneficiary(A, bob);
+        vm.expectRevert(Factory.OnlyAdmin.selector);
+        factory.cancelRecovery(A);
+        vm.stopPrank();
+        vm.startPrank(safe);
         vm.expectRevert(Grant.OnlyFactory.selector);
         a.setPendingBeneficiary(bob);
         vm.expectRevert(Grant.OnlyFactory.selector);
@@ -185,8 +187,8 @@ contract RecoveryTest is VestingTestBase {
         vm.stopPrank();
     }
 
-    function changeWallet(bytes32 id, address current, address next) internal {
-        vm.prank(current);
+    function recover(bytes32 id, address next) internal {
+        vm.prank(safe);
         factory.proposeBeneficiary(id, next);
         vm.prank(next);
         factory.acceptBeneficiary(id);

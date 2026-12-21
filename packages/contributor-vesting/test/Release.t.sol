@@ -49,9 +49,13 @@ contract ReleaseTest is VestingTestBase {
         vm.stopPrank();
 
         vm.warp(START + 1080);
-        vm.prank(safe);
+        vm.startPrank(safe);
+        vm.expectRevert(Grant.NothingLocked.selector);
+        factory.revoke(A);
         vm.expectRevert(Grant.OnlyBeneficiary.selector);
-        factory.proposeBeneficiary(A, bob);
+        a.release();
+        vm.stopPrank();
+        assertEq(core.balanceOf(safe), 0);
         vm.startPrank(alice);
         assertEq(a.release(), 1500 ether);
         vm.warp(START + 1081);

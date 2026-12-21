@@ -127,7 +127,9 @@ contract BaseVestingForkTest is Test {
         vm.startPrank(admin);
         assertEq(factory.revoke(ID), 1500 ether);
         vm.expectRevert(Grant.OnlyBeneficiary.selector);
-        factory.proposeBeneficiary(ID, bob);
+        grant.release();
+        vm.expectRevert(Grant.OnlyBeneficiary.selector);
+        grant.claimRewards();
         vm.stopPrank();
         assertEq(core.balanceOf(admin), before + 1500 ether);
         vm.warp(start + 1080);
@@ -139,15 +141,17 @@ contract BaseVestingForkTest is Test {
         assertEq(usdc.balanceOf(alice), pending);
     }
 
-    function test_ContributorCanChangeWalletAfterRevocation() public {
+    function test_AdminCanRecoverWalletAfterRevocationWithoutWithdrawingVestedShares() public {
         uint256 pending = deposit();
+        uint256 before = core.balanceOf(admin);
         vm.warp(start + 720);
-        vm.prank(admin);
-        factory.revoke(ID);
-        vm.prank(alice);
+        vm.startPrank(admin);
+        assertEq(factory.revoke(ID), 1500 ether);
         factory.proposeBeneficiary(ID, bob);
+        vm.stopPrank();
         vm.prank(bob);
         factory.acceptBeneficiary(ID);
+        assertEq(core.balanceOf(address(grant)), 2100 ether);
         vm.prank(alice);
         vm.expectRevert(Grant.OnlyBeneficiary.selector);
         grant.release();
@@ -157,5 +161,8 @@ contract BaseVestingForkTest is Test {
         grant.enableAutocompound();
         assertTrue(grant.autocompoundEnabled());
         vm.stopPrank();
+        assertEq(core.balanceOf(admin), before + 1500 ether);
+        assertEq(core.balanceOf(bob), 2100 ether);
+        assertEq(usdc.balanceOf(bob), pending);
     }
 }
