@@ -153,7 +153,9 @@ The [staging schedule](https://github.com/metro-exchange/metro/blob/2669455e8946
 
 ## Verification and launch checks
 
-**The existing xMETRO suites passed 107 tests.** These covered 87 unit tests and 20 adapter flow tests. The master and individual vesting contracts are still at the design stage.
+**All 169 tests run on 21 Dec 2026 passed.** The [contributor vesting package](../../../packages/contributor-vesting) passed 51 local tests and 4 fork tests. The existing xMETRO suites passed 87 unit tests and 27 tests from the adapter flows file.
+
+The Ethereum fork at block 26,680,176 used 10,555,207 gas for the ten funding calls, excluding Safe overhead. Both allowances ended at zero. The Base fork at block 73,414,072 covered both swap paths, releases at minutes 6, 12 and 18, revocation and wallet recovery. These were local simulations.
 
 ### Deployment checks on 21 Dec 2026
 

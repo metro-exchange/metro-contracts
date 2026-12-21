@@ -1,0 +1,17 @@
+[profile.default]
+src = "src"
+test = "test"
+libs = ["lib"]
+allow_paths = ["../xmetro"]
+solc_version = "0.8.38"
+evm_version = "osaka"
+optimizer = true
+optimizer_runs = 200
+via_ir = true
+bytecode_hash = "none"
+
+[profile.default.fuzz]
+runs = 256
+
+[profile.fork]
+test = "fork"
