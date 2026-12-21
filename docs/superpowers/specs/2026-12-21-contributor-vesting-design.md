@@ -10,8 +10,8 @@
 
 | Component | Responsibility |
 | --- | --- |
-| Team Safe | Funds grants, revokes unvested shares and starts wallet recovery. The staging owner fills this role on Base. |
-| `ContributorVestingFactory` | The master fixes the schedule rules at deployment, deploys and lists grants, and routes admin actions by ID. |
+| Team Safe | Creates and funds grants. Can revoke only unvested principal. The staging owner fills this role on Base. |
+| `ContributorVestingFactory` | The master fixes the schedule rules at deployment, deploys and lists grants, and handles revocation and wallet changes by ID. |
 | `ContributorVesting` | Holds ordinary staked xMETRO, enforces one lock and pays its current beneficiary. |
 
 Use direct, non-upgradeable deployments in `packages/contributor-vesting`. The [existing xMETRO contract](../../../packages/xmetro/src/xMETRO.sol) tracks rewards and compounding by holder address. Each new grant gets a separate address, balance, start and setting, even for a repeat recipient. This costs gas once per grant and keeps reward accounting in xMETRO.
@@ -99,10 +99,10 @@ While xMETRO is paused, vesting continues. The beneficiary can still disable com
 
 The admin calls `create(bytes32 id, address beneficiary, uint128 allocation, uint64 start)`. Deploy, fund and register the grant in one transaction. Return its address. Append only once after exact funding succeeds. Failed funding leaves the ID available and the registry unchanged.
 
-Reject zero or reused IDs, zero amounts and zero starts. Allow past and future starts. Reject the zero address, the factory and its own grants as recipients at creation and recovery. Each grant fixes its factory, token, ID, allocation, start, cliff, end and cliff fraction at creation.
+Reject zero or reused IDs, zero amounts and zero starts. Allow past and future starts. Reject the zero address, the factory and its own grants as recipients at creation and on wallet changes. Each grant fixes its factory, token, ID, allocation, start, cliff, end and cliff fraction at creation.
 
 - `grantById(id)` and `grantIdOf(grant)` look up either direction. A zero result means unknown. Administrative calls reject unknown IDs.
-- `grantCount(wallet)` gives the number of grants currently assigned to the wallet. `grantAt(wallet, i)` returns each grant address. Keep a reverse index for constant-time removal on recovery. Use the ID as the stable key because wallet positions can change.
+- `grantCount(wallet)` gives the number of grants currently assigned to the wallet. `grantAt(wallet, i)` returns each grant address. Keep a reverse index for constant-time removal when the wallet changes. Use the ID as the stable key because wallet positions can change.
 - `listGrants(cursor, scanLimit, filter)` scans 1 to 50 entries in creation order. Return matching summaries, the next index to scan and the total registered. Start at zero and continue until the next index equals the total, even if a filtered page is empty. Read all pages at one block.
 
 ### Live grant summary
@@ -121,14 +121,14 @@ Reject zero or reused IDs, zero amounts and zero starts. Allow past and future s
 
 ## Administration and Base rehearsal
 
-**Only the admin can create and revoke grants or propose and cancel wallet recovery.** Grants accept admin calls only from their master. Exclude arbitrary calls, sweeps, unstaking, changes to grant terms and admin overrides for compounding.
+**The admin can create and revoke grants. Only the current beneficiary can start or cancel a wallet change.** Grants accept these changes only through their master. Exclude arbitrary calls, sweeps, unstaking, changes to grant terms and admin overrides for compounding.
 
-### Revocation and recovery
+### Revocation and wallet changes
 
-- **Revoke one grant.** `revoke(id)` freezes vested principal at execution and returns only the then-locked xMETRO to the admin. Record the time and amount atomically with the transfer. Reject repeat revocation or a zero lock. Keep vested shares and all rewards claimable.
-- **Recover one grant.** The admin calls `proposeBeneficiary(id, next)` and may replace the proposal or call `cancelRecovery(id)`. Only the proposed wallet can call `acceptBeneficiary(id)`. The old wallet retains access until acceptance. Then clear the proposal and move just that grant's wallet index, payment rights and controls together. Preserve its ID, address, dates, balances, revocation status and compounding setting. Recovery remains available after revocation.
+- `revoke(id)` freezes vested principal at execution and returns only the then-locked xMETRO to the admin. Record the time and amount atomically with the transfer. Reject repeat revocation or a zero lock. The contributor keeps the right to claim unpaid vested shares, compounded xMETRO and USDC, even after the original end date.
+- The current beneficiary calls `proposeBeneficiary(id, next)` and may replace the proposal or call `cancelRecovery(id)`. Only the proposed wallet can call `acceptBeneficiary(id)`. The current wallet keeps control until acceptance. Then clear the proposal and move just that grant's wallet index, payment rights and controls together. Preserve its ID, address, dates, balances, revocation status and compounding setting. The same rules apply after revocation.
 
-> The 3-of-5 Safe can redirect all unpaid assets through recovery. No old signature is required. Acceptance checks access to the new wallet. It cannot verify the owner's identity or recover previous payouts.
+> Verify each beneficiary address before funding. The Safe cannot redirect unpaid assets or recover a grant if the contributor loses access before proposing a new wallet.
 
 ### Two grants for the same wallet
 
@@ -147,15 +147,16 @@ Use the [staging owner, xMETRO and TestUSDC](../../../deployments/staging.json).
 
 1. On a local Base fork, make controlled reward deposits. Before minute 6, claim TestUSDC, enable compounding and run an operator batch. Release the extra shares. Disable, accrue again and claim TestUSDC manually.
 2. With no further compounding, release 600 at minute 6, another 1,500 at minute 12 and the final 1,500 at minute 18. Check exact boundaries locally and use the actual block time on Base.
-3. In a separate run, revoke at minute 12. Expect 1,500 back to the admin. Recover the wallet and confirm only the new wallet can take the unpaid balance, claim rewards and toggle compounding.
+3. Revoke a fresh grant at minute 12. Expect 1,500 back to the admin. Confirm the admin cannot change the beneficiary and the original wallet can claim 2,100 xMETRO plus pending TestUSDC at minute 18.
+4. Repeat with a wallet change initiated by the contributor after revocation. Confirm only the new wallet can release shares, claim rewards and toggle compounding after acceptance.
 
 The [staging schedule](https://github.com/metro-exchange/metro/blob/2669455e8946f3ca6c3855bea9574f78e5f99fbe/packages/core/src/worker-schedules.ts) tops up rewards at 00:00 UTC and compounds at 00:15 UTC daily. To verify the worker on Base, leave an opted-in grant funded across both runs. Check its new shares even if vesting has finished.
 
 ## Verification and launch checks
 
-**All 169 tests run on 21 Dec 2026 passed.** The [contributor vesting package](../../../packages/contributor-vesting) passed 51 local tests and 4 fork tests. The existing xMETRO suites passed 87 unit tests and 27 tests from the adapter flows file.
+**All 172 tests run on 21 Dec 2026 passed.** The [contributor vesting package](../../../packages/contributor-vesting) passed 53 local tests and 5 fork tests. The existing xMETRO suites passed 87 unit tests and 27 tests from the adapter flows file.
 
-The Ethereum fork at block 26,680,176 used 9,362,617 gas for the ten funding calls, excluding Safe overhead. Both allowances ended at zero. The Base fork at block 73,414,072 covered both swap paths, releases at minutes 6, 12 and 18, revocation and wallet recovery. These were local simulations.
+The Ethereum fork at block 26,680,176 used 9,362,617 gas for the ten funding calls, excluding Safe overhead. Both allowances ended at zero. The Base fork at block 73,414,072 covered both swap paths, releases at minutes 6, 12 and 18, revocation and contributor wallet changes. These were local simulations.
 
 ### Deployment checks on 21 Dec 2026
 
@@ -179,6 +180,6 @@ Read-only calls to xMETRO at [Ethereum block 26,679,952](https://etherscan.io/bl
 
 1. Reject zero admin and token addresses at construction. Check the network, admin, xMETRO, `rewardToken()` and exact schedule. Require USDC on Ethereum and TestUSDC on Base. Reject test timers in the Ethereum deploy script. Record the master address, deployment block and schedule.
 2. Test both units, invalid parameters, leap years, rounding and each boundary plus or minus one second. Repeated releases must preserve the lock. Test revocation before and after the cliff.
-3. Check permissions, duplicate IDs, funding rollback, mixed and empty pages, recovery and events. Include the grant ID, affected addresses and amounts in grant events as applicable.
+3. Confirm the admin cannot redirect a contributor's claims before or after revocation. Check wallet changes, duplicate IDs, funding rollback, mixed and empty pages and events. Include the grant ID, affected addresses and amounts in grant events as applicable.
 4. Verify independent toggles, stale preferences, both swap paths, claimed versus compounded USDC, paused flows and claims after the last release. Test manual actions with the worker off.
 5. Rehearse the Safe batch on an Ethereum fork. Check all seven recipients, amounts, dates, zero residual allowances and gas. Split into independently funded batches if needed. Arrange independent review before signing.

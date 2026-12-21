@@ -120,15 +120,32 @@ contract BaseVestingForkTest is Test {
         assertEq(core.balanceOf(address(grant)), 0);
     }
 
-    function test_StagingRevocationAndRecoveryAtMinuteTwelve() public {
+    function test_ContributorKeepsVestedSharesAndRewardsAfterMinuteTwelveRevocation() public {
         uint256 pending = deposit();
         uint256 before = core.balanceOf(admin);
         vm.warp(start + 720);
         vm.startPrank(admin);
         assertEq(factory.revoke(ID), 1500 ether);
+        vm.expectRevert(Grant.OnlyBeneficiary.selector);
         factory.proposeBeneficiary(ID, bob);
         vm.stopPrank();
         assertEq(core.balanceOf(admin), before + 1500 ether);
+        vm.warp(start + 1080);
+        vm.startPrank(alice);
+        assertEq(grant.release(), 2100 ether);
+        assertEq(grant.claimRewards(), pending);
+        vm.stopPrank();
+        assertEq(core.balanceOf(alice), 2100 ether);
+        assertEq(usdc.balanceOf(alice), pending);
+    }
+
+    function test_ContributorCanChangeWalletAfterRevocation() public {
+        uint256 pending = deposit();
+        vm.warp(start + 720);
+        vm.prank(admin);
+        factory.revoke(ID);
+        vm.prank(alice);
+        factory.proposeBeneficiary(ID, bob);
         vm.prank(bob);
         factory.acceptBeneficiary(ID);
         vm.prank(alice);

@@ -112,18 +112,17 @@ contract ContributorVestingFactory is ReentrancyGuardTransient {
         emit GrantRevoked(id, address(grant), admin, shares);
     }
 
-    /// @notice Start or replace a recovery. The current wallet retains control until acceptance.
-    function proposeBeneficiary(bytes32 id, address next) external onlyAdmin nonReentrant {
-        ContributorVesting grant = _grant(id);
+    /// @notice The current beneficiary proposes a new wallet and keeps control until that wallet accepts.
+    function proposeBeneficiary(bytes32 id, address next) external nonReentrant {
+        ContributorVesting grant = _beneficiaryGrant(id);
         _validateBeneficiary(next);
-        address current = grant.beneficiary();
-        if (next == current) revert InvalidBeneficiary();
+        if (next == msg.sender) revert InvalidBeneficiary();
         grant.setPendingBeneficiary(next);
-        emit RecoveryProposed(id, address(grant), next, current);
+        emit RecoveryProposed(id, address(grant), next, msg.sender);
     }
 
-    function cancelRecovery(bytes32 id) external onlyAdmin nonReentrant {
-        ContributorVesting grant = _grant(id);
+    function cancelRecovery(bytes32 id) external nonReentrant {
+        ContributorVesting grant = _beneficiaryGrant(id);
         address pending = grant.pendingBeneficiary();
         if (pending == address(0)) revert NoPendingRecovery();
         grant.setPendingBeneficiary(address(0));
@@ -197,6 +196,11 @@ contract ContributorVestingFactory is ReentrancyGuardTransient {
         }
         grants.pop();
         _addToWallet(to, grant);
+    }
+
+    function _beneficiaryGrant(bytes32 id) private view returns (ContributorVesting grant) {
+        grant = _grant(id);
+        if (msg.sender != grant.beneficiary()) revert ContributorVesting.OnlyBeneficiary();
     }
 
     function _grant(bytes32 id) private view returns (ContributorVesting grant) {

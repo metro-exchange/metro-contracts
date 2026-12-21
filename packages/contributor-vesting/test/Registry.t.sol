@@ -14,7 +14,7 @@ contract RegistryTest is VestingTestBase {
         vm.prank(alice);
         a.release();
         usdc.mint(address(a), 321);
-        vm.prank(safe);
+        vm.prank(alice);
         factory.proposeBeneficiary(A, bob);
         vm.warp((CLIFF + END) / 2);
         Grant.Summary memory row = factory.grantSummary(A);
@@ -133,7 +133,7 @@ contract RegistryTest is VestingTestBase {
         for (uint256 i = 1; i <= 51; ++i) {
             create(bytes32(i), alice, 1 ether, START);
         }
-        vm.prank(safe);
+        vm.prank(alice);
         factory.proposeBeneficiary(bytes32(uint256(1)), bob);
         vm.prank(bob);
         factory.acceptBeneficiary(bytes32(uint256(1)));

@@ -40,10 +40,22 @@ contract ReleaseTest is VestingTestBase {
         assertEq(a.release(), 0);
         vm.warp(START + 360);
         assertEq(a.release(), 600 ether);
+        vm.warp(START + 361);
+        assertEq(a.releasable(), uint256(3000 ether) / 720);
         vm.warp(START + 720);
         assertEq(a.release(), 1500 ether);
+        vm.warp(START + 1079);
+        assertEq(a.vested(), 600 ether + uint256(3000 ether) * 719 / 720);
+        vm.stopPrank();
+
         vm.warp(START + 1080);
+        vm.prank(safe);
+        vm.expectRevert(Grant.OnlyBeneficiary.selector);
+        factory.proposeBeneficiary(A, bob);
+        vm.startPrank(alice);
         assertEq(a.release(), 1500 ether);
+        vm.warp(START + 1081);
+        assertEq(a.release(), 0);
         assertEq(core.balanceOf(alice), 3600 ether);
         vm.stopPrank();
     }

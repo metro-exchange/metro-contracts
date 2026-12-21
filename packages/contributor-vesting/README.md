@@ -30,7 +30,7 @@ FOUNDRY_PROFILE=fork forge test -vv
 ```
 
 - Ethereum block 26,680,176 uses the team's Safe balance and the escrow start. Seven synthetic grants total 5,000,000 xMETRO. The test measures the ten funding calls, excluding Safe overhead.
-- Base block 73,414,072 exercises claims, manual and operator swaps, releases, revocation and wallet recovery against the staging contracts.
+- Base block 73,414,072 exercises claims, manual and operator swaps, releases, revocation and contributor wallet changes against the staging contracts.
 
 Override the blocks with `VESTING_ETHEREUM_BLOCK` and `VESTING_BASE_BLOCK` to rehearse against newer state. Funding requires sufficient admin balances.
 
@@ -67,4 +67,10 @@ Only the beneficiary can call these functions on the grant.
 - `enableAutocompound()` and `disableAutocompound()` control the grant's operator opt-in. It starts off. Execution needs an active operator and a current strategy. Enable again to refresh after a strategy change.
 - `autocompound(minMetroOut, deadline, swapData)` compounds once without changing the opt-in.
 
-The admin can call `revoke(id)` to return only locked principal. Vested shares and unpaid rewards remain claimable. For wallet recovery, the admin proposes a wallet with `proposeBeneficiary(id, next)` and may call `cancelRecovery(id)`. The old wallet keeps control until the new wallet calls `acceptBeneficiary(id)`. **Recovery can redirect all unpaid assets without the old wallet's signature**, including after revocation.
+## Revocation and wallet changes
+
+`revoke(id)` stops vesting and returns only unvested principal to the admin. The contributor can still call `release()` for unpaid vested and compounded xMETRO and `claimRewards()` for USDC, even after the original end date.
+
+Only the current beneficiary can propose or replace a wallet with `proposeBeneficiary(id, next)` or cancel the change with `cancelRecovery(id)` on the factory. The current wallet keeps control until the proposed wallet calls `acceptBeneficiary(id)`. This works before and after revocation.
+
+**Verify each beneficiary address before funding.** The Safe cannot redirect claims or recover a grant if the contributor loses access before proposing a new wallet.

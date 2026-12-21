@@ -7,10 +7,11 @@ contract EventsTest is VestingTestBase {
     function test_FactoryEmitsGrantIdentityAndRecoveryChanges() public {
         stake(36_000 ether);
         address predicted = vm.computeCreateAddress(address(factory), vm.getNonce(address(factory)));
-        vm.startPrank(safe);
+        vm.prank(safe);
         vm.expectEmit(address(factory));
         emit Factory.GrantCreated(A, predicted, alice, 36_000 ether, START, CLIFF, END);
         address grant = factory.create(A, alice, 36_000 ether, START);
+        vm.startPrank(alice);
         vm.expectEmit(address(factory));
         emit Factory.RecoveryProposed(A, grant, operator, alice);
         factory.proposeBeneficiary(A, operator);
