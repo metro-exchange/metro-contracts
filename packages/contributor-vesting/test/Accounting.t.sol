@@ -58,6 +58,7 @@ contract AccountingTest is VestingTestBase {
         assertEq(core.balanceOf(address(a)), 0);
         assertEq(core.balanceOf(safe), returned);
         assertEq(core.balanceOf(alice), amount + extra - returned);
-        assertEq(a.totalReleased() + a.amountReturned(), amount + extra);
+        Grant.Summary memory row = a.summary();
+        assertEq(row.totalReleased + row.amountReturned, amount + extra);
     }
 }

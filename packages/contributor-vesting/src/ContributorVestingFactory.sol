@@ -136,8 +136,7 @@ contract ContributorVestingFactory is ReentrancyGuardTransient {
         _validateBeneficiary(msg.sender);
         address previous = grant.beneficiary();
         grant.acceptBeneficiary();
-        _removeFromWallet(previous, address(grant));
-        _addToWallet(msg.sender, address(grant));
+        _moveGrant(previous, msg.sender, address(grant));
         emit BeneficiaryChanged(id, previous, msg.sender, address(grant));
     }
 
@@ -187,17 +186,17 @@ contract ContributorVestingFactory is ReentrancyGuardTransient {
         _walletGrants[wallet].push(grant);
     }
 
-    /// @dev Swap in the final entry. _addToWallet overwrites the moved grant's index.
-    function _removeFromWallet(address wallet, address grant) private {
-        address[] storage grants = _walletGrants[wallet];
+    function _moveGrant(address from, address to, address grant) private {
+        address[] storage grants = _walletGrants[from];
         uint256 index = _walletIndex[grant];
         uint256 last = grants.length - 1;
         if (index != last) {
-            address other = grants[last];
-            grants[index] = other;
-            _walletIndex[other] = index;
+            address lastGrant = grants[last];
+            grants[index] = lastGrant;
+            _walletIndex[lastGrant] = index;
         }
         grants.pop();
+        _addToWallet(to, grant);
     }
 
     function _grant(bytes32 id) private view returns (ContributorVesting grant) {

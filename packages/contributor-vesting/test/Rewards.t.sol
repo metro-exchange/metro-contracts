@@ -160,7 +160,7 @@ contract RewardsTest is VestingTestBase {
         vm.expectRevert(Pausable.EnforcedPause.selector);
         a.release();
         vm.stopPrank();
-        assertEq(a.totalReleased(), 0);
+        assertEq(a.summary().totalReleased, 0);
         assertEq(a.releasable(), uint256(1000 ether) / 6);
 
         address[] memory accounts = new address[](1);
@@ -200,7 +200,7 @@ contract RewardsTest is VestingTestBase {
         assertEq(a.release(), 1 ether);
         vm.stopPrank();
         assertEq(a.vested(), 0);
-        assertEq(a.totalReleased(), 1 ether);
+        assertEq(a.summary().totalReleased, 1 ether);
         assertEq(core.balanceOf(alice), 1 ether);
     }
 }

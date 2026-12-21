@@ -80,7 +80,7 @@ contract RecoveryTest is VestingTestBase {
     }
 
     function test_RecoveryAfterRevocationPreservesEarlierPayoutsAndFrozenVesting() public {
-        factory = new Factory(safe, address(core), baseTimers());
+        factory = new Factory(safe, address(core), baseSchedule());
         Grant a = fund(3600 ether);
         configureAdapter();
         deposit(36e6);
@@ -92,9 +92,10 @@ contract RecoveryTest is VestingTestBase {
         factory.revoke(A);
         recover(A, bob);
         vm.warp(START + 1080);
-        assertEq(a.revokedAt(), START + 720);
-        assertEq(a.amountReturned(), 1500 ether);
-        assertEq(a.vested(), 2100 ether);
+        Grant.Summary memory row = a.summary();
+        assertEq(row.revokedAt, START + 720);
+        assertEq(row.amountReturned, 1500 ether);
+        assertEq(row.vested, 2100 ether);
         assertEq(core.balanceOf(alice), 600 ether);
         assertEq(factory.grantCount(alice), 0);
         vm.startPrank(bob);
@@ -102,7 +103,7 @@ contract RecoveryTest is VestingTestBase {
         assertEq(a.release(), 1500 ether);
         assertEq(a.claimRewards(), 36e6);
         vm.stopPrank();
-        assertEq(a.totalReleased(), 2100 ether);
+        assertEq(a.summary().totalReleased, 2100 ether);
         assertTrue(a.autocompoundEnabled());
     }
 
@@ -123,6 +124,14 @@ contract RecoveryTest is VestingTestBase {
         assertEq(factory.grantAt(alice, 2), address(b));
         assertEq(factory.grantCount(bob), 1);
         assertEq(factory.grantAt(bob, 0), address(c));
+
+        recover("D", bob);
+        assertEq(factory.grantCount(alice), 2);
+        assertEq(factory.grantAt(alice, 0), address(a));
+        assertEq(factory.grantAt(alice, 1), address(b));
+        assertEq(factory.grantCount(bob), 2);
+        assertEq(factory.grantAt(bob, 0), address(c));
+        assertEq(factory.grantAt(bob, 1), address(d));
     }
 
     function test_OnlyAdminCanProposeOrCancelAndOnlyForValidWalletsAndIds() public {

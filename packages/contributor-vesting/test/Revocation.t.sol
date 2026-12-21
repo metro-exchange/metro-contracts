@@ -12,8 +12,9 @@ contract RevocationTest is VestingTestBase {
         vm.warp(CLIFF - 1);
         vm.prank(safe);
         assertEq(factory.revoke(A), 36_000 ether);
-        assertEq(a.revokedAt(), CLIFF - 1);
-        assertEq(a.amountReturned(), 36_000 ether);
+        Grant.Summary memory row = a.summary();
+        assertEq(row.revokedAt, CLIFF - 1);
+        assertEq(row.amountReturned, 36_000 ether);
         assertEq(core.balanceOf(safe), 36_000 ether);
         assertEq(core.balanceOf(address(a)), 0);
         deposit(36e6);
@@ -56,12 +57,12 @@ contract RevocationTest is VestingTestBase {
         assertEq(a.vested(), 6000 ether);
         vm.prank(alice);
         assertEq(a.release(), 6600 ether);
-        assertEq(a.totalReleased(), 6600 ether);
+        assertEq(a.summary().totalReleased, 6600 ether);
         assertEq(core.balanceOf(address(a)), 0);
     }
 
     function test_PreviousReleasesStayPaidAndVestingFreezesAtRevocation() public {
-        factory = new Factory(safe, address(core), baseTimers());
+        factory = new Factory(safe, address(core), baseSchedule());
         Grant a = fund(3600 ether);
         vm.warp(START + 360);
         vm.prank(alice);
@@ -74,7 +75,7 @@ contract RevocationTest is VestingTestBase {
         assertEq(a.releasable(), 1500 ether);
         vm.prank(alice);
         assertEq(a.release(), 1500 ether);
-        assertEq(a.totalReleased(), 2100 ether);
+        assertEq(a.summary().totalReleased, 2100 ether);
         assertEq(core.balanceOf(safe), 1500 ether);
     }
 
@@ -110,9 +111,10 @@ contract RevocationTest is VestingTestBase {
         vm.expectRevert(Grant.Shortfall.selector);
         factory.revoke(A);
         vm.clearMockedCalls();
-        assertEq(a.revokedAt(), 0);
-        assertEq(a.amountReturned(), 0);
-        assertEq(a.locked(), 1000 ether);
+        Grant.Summary memory row = a.summary();
+        assertEq(row.revokedAt, 0);
+        assertEq(row.amountReturned, 0);
+        assertEq(row.locked, 1000 ether);
         assertEq(core.balanceOf(address(a)), 1000 ether);
     }
 }

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.38;
 
-import {VestingTestBase, Factory, Grant, Schedule, TimeUnit} from "./VestingTestBase.sol";
-import {VestingSchedule} from "../src/VestingSchedule.sol";
+import {VestingTestBase, Factory, Grant} from "./VestingTestBase.sol";
+import {VestingSchedule, Schedule, TimeUnit} from "../src/VestingSchedule.sol";
 
 contract FundingTest is VestingTestBase {
     function test_StakeOnceAndFundDirectlyWithoutMovingPastUsdc() public {
@@ -27,18 +27,19 @@ contract FundingTest is VestingTestBase {
         assertEq(factory.grantCount(alice), 2);
         assertEq(factory.grantAt(alice, 0), address(a));
         assertEq(factory.grantAt(alice, 1), address(b));
-        assertEq(a.factory(), address(factory));
-        assertEq(a.beneficiary(), alice);
-        assertEq(a.id(), A);
-        assertEq(a.allocation(), 36_000 ether);
-        assertEq(a.start(), START);
+        Grant.Summary memory row = factory.grantSummary(A);
+        assertEq(row.grant, address(a));
+        assertEq(row.beneficiary, alice);
+        assertEq(row.id, A);
+        assertEq(row.allocation, 36_000 ether);
+        assertEq(row.start, START);
         assertEq(a.cliff(), CLIFF);
         assertEq(a.end(), END);
         assertEq(b.cliff(), 1_816_171_200);
     }
 
     function test_ConstructorRejectsMissingBindings() public {
-        Schedule memory rules = ethereum();
+        Schedule memory rules = ethereumSchedule();
         vm.expectRevert(Factory.InvalidAddress.selector);
         new Factory(address(0), address(core), rules);
         vm.expectRevert(Factory.InvalidAddress.selector);
@@ -77,7 +78,7 @@ contract FundingTest is VestingTestBase {
         factory.previewSchedule(0);
         vm.expectRevert(VestingSchedule.InvalidDates.selector);
         factory.previewSchedule(type(uint64).max);
-        Factory other = new Factory(safe, address(core), baseTimers());
+        Factory other = new Factory(safe, address(core), baseSchedule());
         vm.expectRevert(VestingSchedule.InvalidDates.selector);
         other.previewSchedule(type(uint64).max - 1079);
     }
@@ -138,10 +139,10 @@ contract FundingTest is VestingTestBase {
     function test_RejectsMissingOrSelfReferentialRewardToken() public {
         vm.mockCall(address(core), abi.encodeCall(core.rewardToken, ()), abi.encode(bob));
         vm.expectRevert(Factory.InvalidAddress.selector);
-        new Factory(safe, address(core), ethereum());
+        new Factory(safe, address(core), ethereumSchedule());
         vm.mockCall(address(core), abi.encodeCall(core.rewardToken, ()), abi.encode(address(core)));
         vm.expectRevert(Factory.InvalidAddress.selector);
-        new Factory(safe, address(core), ethereum());
+        new Factory(safe, address(core), ethereumSchedule());
     }
 
     function test_PrefundingCountsAsExtraAndGrantCannotBeItsOwnBeneficiary() public {

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.38;
 
-import {VestingTestBase, Grant, Factory, Schedule, TimeUnit} from "./VestingTestBase.sol";
+import {VestingTestBase, Grant, Factory} from "./VestingTestBase.sol";
+import {Schedule, TimeUnit} from "../src/VestingSchedule.sol";
 
 contract ReleaseTest is VestingTestBase {
     function test_EthereumBoundariesAndRepeatedClaims() public {
@@ -25,14 +26,14 @@ contract ReleaseTest is VestingTestBase {
         vm.warp(END + 1);
         assertEq(a.release(), 0);
         vm.stopPrank();
-        assertEq(a.totalReleased(), 36_000 ether);
+        assertEq(a.summary().totalReleased, 36_000 ether);
         assertEq(core.balanceOf(alice), 36_000 ether);
         assertEq(metro.balanceOf(alice), 0);
         assertEq(core.balanceOf(address(a)), 0);
     }
 
     function test_BaseRehearsal() public {
-        factory = new Factory(safe, address(core), baseTimers());
+        factory = new Factory(safe, address(core), baseSchedule());
         Grant a = fund(3600 ether);
         vm.startPrank(alice);
         vm.warp(START + 359);
@@ -83,6 +84,6 @@ contract ReleaseTest is VestingTestBase {
         vm.expectRevert(Grant.Shortfall.selector);
         a.release();
         vm.clearMockedCalls();
-        assertEq(a.totalReleased(), 0);
+        assertEq(a.summary().totalReleased, 0);
     }
 }

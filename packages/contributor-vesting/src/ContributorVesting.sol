@@ -51,22 +51,22 @@ contract ContributorVesting is ReentrancyGuardTransient {
     event Compounded(bytes32 indexed id, address indexed beneficiary, uint256 shares);
     event Released(bytes32 indexed id, address indexed beneficiary, uint256 shares);
 
-    address public immutable factory;
-    IXMetro public immutable xMetro;
-    IERC20 public immutable rewardToken;
-    bytes32 public immutable id;
-    uint128 public immutable allocation;
-    uint64 public immutable start;
+    address private immutable factory;
+    IXMetro private immutable xMetro;
+    IERC20 private immutable rewardToken;
+    bytes32 private immutable id;
+    uint128 private immutable allocation;
+    uint64 private immutable start;
     uint64 public immutable cliff;
     uint64 public immutable end;
-    uint32 public immutable unlockNumerator;
-    uint32 public immutable unlockDenominator;
+    uint32 private immutable unlockNumerator;
+    uint32 private immutable unlockDenominator;
 
     address public beneficiary;
-    uint64 public revokedAt;
+    uint64 private revokedAt;
     address public pendingBeneficiary;
-    uint128 public amountReturned;
-    uint256 public totalReleased;
+    uint128 private amountReturned;
+    uint256 private totalReleased;
 
     modifier onlyFactory() {
         if (msg.sender != factory) revert OnlyFactory();
@@ -122,9 +122,12 @@ contract ContributorVesting is ReentrancyGuardTransient {
     }
 
     function _available(uint256 reserved) private view returns (uint256) {
-        uint256 balance = xMetro.balanceOf(address(this));
+        return _checkedBalance(reserved) - reserved;
+    }
+
+    function _checkedBalance(uint256 reserved) private view returns (uint256 balance) {
+        balance = xMetro.balanceOf(address(this));
         if (balance < reserved) revert Shortfall();
-        return balance - reserved;
     }
 
     function status() public view returns (Status) {
@@ -202,12 +205,10 @@ contract ContributorVesting is ReentrancyGuardTransient {
         emit Compounded(id, beneficiary, shares);
     }
 
-    /// @dev The factory supplies its immutable admin. A positive return freezes vested principal.
     function revoke(address admin) external onlyFactory nonReentrant returns (uint128 shares) {
-        // The lock never exceeds the uint128 allocation and is positive only before the uint64 end.
         shares = uint128(locked());
         if (shares == 0) revert NothingLocked();
-        if (xMetro.balanceOf(address(this)) < shares) revert Shortfall();
+        _checkedBalance(shares);
         amountReturned = shares;
         revokedAt = uint64(block.timestamp);
         xMetro.safeTransfer(admin, shares);

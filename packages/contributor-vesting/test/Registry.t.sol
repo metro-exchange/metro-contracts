@@ -57,7 +57,7 @@ contract RegistryTest is VestingTestBase {
     }
 
     function test_ScanAdvancesByInspectedEntriesEvenIfNoneMatch() public {
-        factory = new Factory(safe, address(core), baseTimers());
+        factory = new Factory(safe, address(core), baseSchedule());
         uint64 now_ = START + 2000;
         vm.warp(now_);
         stake(4 ether);

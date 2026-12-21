@@ -56,7 +56,9 @@ Check both allowances and each funded balance. Always create a new grant for ano
 
 ## Using a grant
 
-Read `grantCount(wallet)` and `grantAt(wallet, index)` on the factory. Use `grantIdOf(grant)` and `grantSummary(id)` for stable lookups. For a team view, call `listGrants(cursor, scanLimit, filter)` with `All`, `Active` or `AutoEnabled`. Scan 1 to 50 entries per call, starting at zero. Follow `next` until it equals `total`, even after an empty page.
+Find a wallet's grants with `grantCount(wallet)` and `grantAt(wallet, index)` on the factory. Use `grantIdOf(grant)` for the stable ID. Read amounts, dates and revocation details with `grant.summary()` or `factory.grantSummary(id)`. The factory exposes the token addresses and the unlock fraction through `xMetro()`, `rewardToken()` and `schedule()`.
+
+For a team view, call `listGrants(cursor, scanLimit, filter)` with `All`, `Active` or `AutoEnabled`. Scan 1 to 50 entries per call, starting at zero. Follow `next` until it equals `total`, even after an empty page.
 
 Only the beneficiary can call these functions on the grant.
 

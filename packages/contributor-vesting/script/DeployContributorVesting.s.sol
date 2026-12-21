@@ -19,7 +19,7 @@ contract DeployContributorVesting is Script {
     error WrongChain();
     error UnexpectedToken();
 
-    function configFor(uint256 chainId) public pure returns (Config memory) {
+    function _configFor(uint256 chainId) private pure returns (Config memory) {
         if (chainId == 1) {
             return Config({
                 admin: 0x8F692D7abC6cDf567571276f76112Ec9A01DE309,
@@ -39,10 +39,9 @@ contract DeployContributorVesting is Script {
         revert UnsupportedChain();
     }
 
-    /// @dev The explicit chain ID must agree with the connected network.
     function run(uint256 expectedChainId) external returns (ContributorVestingFactory factory) {
         if (block.chainid != expectedChainId) revert WrongChain();
-        Config memory config = configFor(expectedChainId);
+        Config memory config = _configFor(expectedChainId);
         if (
             config.xMetro.code.length == 0 || config.rewardToken.code.length == 0
                 || address(IXMetro(config.xMetro).rewardToken()) != config.rewardToken

@@ -4,10 +4,14 @@ pragma solidity 0.8.38;
 import {Test} from "forge-std/Test.sol";
 import {DeployContributorVesting as Deploy} from "../script/DeployContributorVesting.s.sol";
 import {ContributorVestingFactory as Factory} from "../src/ContributorVestingFactory.sol";
-import {Schedule, TimeUnit} from "../src/VestingSchedule.sol";
+import {Schedule} from "../src/VestingSchedule.sol";
 import {IXMetro} from "../src/IXMetro.sol";
+import {ScheduleFixtures} from "./ScheduleFixtures.sol";
 
-contract DeploymentTest is Test {
+contract DeploymentTest is Test, ScheduleFixtures {
+    address private constant ETHEREUM_XMETRO = 0x68C41e98772c1526C9b7de3D9C181fB19c777777;
+    address private constant ETHEREUM_USDC = 0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48;
+
     Deploy internal script;
 
     function setUp() external {
@@ -16,11 +20,7 @@ contract DeploymentTest is Test {
 
     function test_EthereumUsesTeamSafeAndCalendarSchedule() public {
         checkDeployment(
-            1,
-            0x8F692D7abC6cDf567571276f76112Ec9A01DE309,
-            0x68C41e98772c1526C9b7de3D9C181fB19c777777,
-            0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48,
-            Schedule(TimeUnit.CalendarMonths, 6, 30, 1, 6)
+            1, 0x8F692D7abC6cDf567571276f76112Ec9A01DE309, ETHEREUM_XMETRO, ETHEREUM_USDC, ethereumSchedule()
         );
     }
 
@@ -30,7 +30,7 @@ contract DeploymentTest is Test {
             0x0D5b2b90dc75D4c084590a24385EB2bAe714Dc4a,
             0xd2929463Cf647ebFEBb8A1c4E8E1a501bB20D74c,
             0x4CE9c2d2e9655793C06cb1087c3aCED034c0f7Aa,
-            Schedule(TimeUnit.Seconds, 360, 720, 1, 6)
+            baseSchedule()
         );
     }
 
@@ -61,10 +61,11 @@ contract DeploymentTest is Test {
         vm.chainId(1);
         vm.expectRevert(Deploy.UnexpectedToken.selector);
         script.run(1);
-        Deploy.Config memory config = script.configFor(1);
-        vm.etch(config.xMetro, hex"00");
-        vm.etch(config.rewardToken, hex"00");
-        vm.mockCall(config.xMetro, abi.encodeCall(IXMetro.rewardToken, ()), abi.encode(address(this)));
+        vm.etch(ETHEREUM_XMETRO, hex"00");
+        vm.expectRevert(Deploy.UnexpectedToken.selector);
+        script.run(1);
+        vm.etch(ETHEREUM_USDC, hex"00");
+        vm.mockCall(ETHEREUM_XMETRO, abi.encodeCall(IXMetro.rewardToken, ()), abi.encode(address(this)));
         vm.expectRevert(Deploy.UnexpectedToken.selector);
         script.run(1);
     }

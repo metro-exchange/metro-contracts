@@ -8,12 +8,9 @@ import {ERC20Mintable} from "@metro/xmetro/test/mocks/ERC20Mintable.sol";
 import {MockXMetroDeFiAdapter} from "@metro/xmetro/test/mocks/MockXMetroDeFiAdapter.sol";
 import {ContributorVestingFactory as Factory} from "../src/ContributorVestingFactory.sol";
 import {ContributorVesting as Grant} from "../src/ContributorVesting.sol";
-import {Schedule, TimeUnit} from "../src/VestingSchedule.sol";
+import {ScheduleFixtures} from "./ScheduleFixtures.sol";
 
-abstract contract VestingTestBase is Test {
-    uint64 internal constant START = 1_797_854_400;
-    uint64 internal constant CLIFF = 1_813_579_200;
-    uint64 internal constant END = 1_892_548_800;
+abstract contract VestingTestBase is Test, ScheduleFixtures {
     bytes32 internal constant A = "A";
     bytes32 internal constant B = "B";
     address internal safe = makeAddr("team Safe");
@@ -34,7 +31,7 @@ abstract contract VestingTestBase is Test {
         core = new XMetroCore(address(this), address(metro), address(usdc), safe, 20_000);
         core.setRewardDistributor(address(this));
         usdc.approve(address(core), type(uint256).max);
-        factory = new Factory(safe, address(core), ethereum());
+        factory = new Factory(safe, address(core), ethereumSchedule());
     }
 
     // xMETRO checks both bindings on its reward distributor.
@@ -44,14 +41,6 @@ abstract contract VestingTestBase is Test {
 
     function rewardToken() external view returns (address) {
         return address(usdc);
-    }
-
-    function ethereum() internal pure returns (Schedule memory) {
-        return Schedule(TimeUnit.CalendarMonths, 6, 30, 1, 6);
-    }
-
-    function baseTimers() internal pure returns (Schedule memory) {
-        return Schedule(TimeUnit.Seconds, 360, 720, 1, 6);
     }
 
     function stake(uint256 amount) internal {

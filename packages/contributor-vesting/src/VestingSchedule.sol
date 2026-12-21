@@ -19,22 +19,22 @@ struct Schedule {
 library VestingSchedule {
     error InvalidDates();
 
-    /// @dev Compute both dates from the original start so a short cliff month never shifts the end.
     function dates(Schedule memory rules, uint64 start) internal pure returns (uint64 cliff, uint64 end) {
         uint256 duration = uint256(rules.cliffLength) + rules.linearLength;
-        uint256 c;
-        uint256 e;
+        uint256 cliffTime;
+        uint256 endTime;
         if (rules.unit == TimeUnit.CalendarMonths) {
-            c = _addMonths(start, rules.cliffLength);
-            e = _addMonths(start, duration);
+            cliffTime = _addMonths(start, rules.cliffLength);
+            endTime = _addMonths(start, duration);
         } else {
-            c = uint256(start) + rules.cliffLength;
-            e = uint256(start) + duration;
+            cliffTime = uint256(start) + rules.cliffLength;
+            endTime = uint256(start) + duration;
         }
-        if (start == 0 || c <= start || e <= c || e > type(uint64).max) revert InvalidDates();
-        // Both dates fit because c < e and e was checked above.
+        if (start == 0 || cliffTime <= start || endTime <= cliffTime || endTime > type(uint64).max) {
+            revert InvalidDates();
+        }
         // forge-lint: disable-next-line(unsafe-typecast)
-        return (uint64(c), uint64(e));
+        return (uint64(cliffTime), uint64(endTime));
     }
 
     /// @dev Gregorian dates repeat every 400 years. Reduce both inputs to keep DateTimeLib

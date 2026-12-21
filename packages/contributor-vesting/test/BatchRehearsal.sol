@@ -6,22 +6,28 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {xMETRO as XMetroCore} from "@metro/xmetro/src/xMETRO.sol";
 import {ContributorVestingFactory as Factory} from "../src/ContributorVestingFactory.sol";
 import {ContributorVesting as Grant} from "../src/ContributorVesting.sol";
+import {ScheduleFixtures} from "./ScheduleFixtures.sol";
 
-abstract contract BatchRehearsal is Test {
+abstract contract BatchRehearsal is Test, ScheduleFixtures {
     uint256 internal constant TOTAL = 5_000_000 ether;
 
-    // Synthetic grants with the same aggregate amount and per-grant rounding as the proposed distribution.
-    function allocations() internal pure returns (address[7] memory wallets, uint128[7] memory amounts) {
-        for (uint160 i; i < 7; ++i) {
+    function syntheticGrants() private pure returns (address[7] memory wallets, uint128[7] memory amounts) {
+        amounts = [
+            uint128(700_000 ether),
+            700_000 ether,
+            700_000 ether,
+            650_000 ether,
+            650_000 ether,
+            650_000 ether,
+            950_000 ether
+        ];
+        for (uint160 i; i < wallets.length; ++i) {
             wallets[i] = address(0x10000 + i);
-            amounts[i] = i < 3 ? 700_000 ether : 650_000 ether;
         }
-        amounts[6] = 950_000 ether;
     }
 
-    /// @dev Measures the ten inner calls only. No signing, MultiSend overhead or live transactions.
     function rehearse(Factory factory, uint64 start) internal {
-        (address[7] memory wallets, uint128[7] memory amounts) = allocations();
+        (address[7] memory wallets, uint128[7] memory amounts) = syntheticGrants();
         address safe = factory.admin();
         XMetroCore core = XMetroCore(address(factory.xMetro()));
         IERC20 metro = IERC20(address(core.METRO()));
@@ -33,7 +39,7 @@ abstract contract BatchRehearsal is Test {
         metro.approve(address(core), TOTAL);
         core.stake(TOTAL);
         core.approve(address(factory), TOTAL);
-        for (uint256 i; i < 7; ++i) {
+        for (uint256 i; i < wallets.length; ++i) {
             factory.create(bytes32(i + 1), wallets[i], amounts[i], start);
         }
         uint256 gasUsed = before - gasleft();
@@ -46,19 +52,19 @@ abstract contract BatchRehearsal is Test {
         assertEq(metro.allowance(safe, address(core)), 0);
         assertEq(core.allowance(safe, address(factory)), 0);
 
-        vm.warp(1_813_579_200);
+        vm.warp(CLIFF);
         (Grant.Summary[] memory rows,, uint256 total) = factory.listGrants(0, 50, Factory.Filter.All);
-        assertEq(total, 7);
+        assertEq(total, wallets.length);
         uint256 firstPayment;
         uint256 funded;
-        for (uint256 i; i < 7; ++i) {
+        for (uint256 i; i < wallets.length; ++i) {
             Grant.Summary memory row = rows[i];
             assertEq(row.id, bytes32(i + 1));
             assertEq(row.beneficiary, wallets[i]);
             assertEq(row.grant, factory.grantAt(wallets[i], 0));
-            assertEq(row.start, 1_797_854_400);
-            assertEq(row.cliff, 1_813_579_200);
-            assertEq(row.end, 1_892_548_800);
+            assertEq(row.start, START);
+            assertEq(row.cliff, CLIFF);
+            assertEq(row.end, END);
             assertEq(row.allocation, amounts[i]);
             assertEq(core.balanceOf(row.grant), amounts[i]);
             assertEq(row.releasable, amounts[i] / 6);
