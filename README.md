@@ -16,7 +16,7 @@ Smart contracts for Metro Exchange. Each system lives in its own Foundry project
 
 | Environment | Chain | Addresses | Notes |
 |---|---|---|---|
-| Production | Ethereum (1) | [`deployments/ethereum.json`](deployments/ethereum.json) | Audited xMETRO source in `packages/xmetro`, unchanged |
+| Production | Ethereum (1) | [CommissionVault](deployments/ethereum.json), [xMETRO system](packages/xmetro/deployments/1/addresses.json) | The [new vault](packages/commission/README.md#ethereum-mainnet-deployment) launched with public registration closed and distributor funding disabled. |
 | Staging | Base (8453) | [`deployments/staging.json`](deployments/staging.json) | Short timers, test tokens and protocol mocks; see [`staging/`](staging) |
 
 ## Working with a package

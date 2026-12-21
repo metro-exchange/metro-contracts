@@ -5,13 +5,13 @@ import {Test} from "forge-std/Test.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
+import {CommissionVault} from "@metro/commission/CommissionVault.sol";
 import {MetroToken} from "../../../src/metro.sol";
 import {xMETRO} from "../../../src/xMETRO.sol";
 import {RewardDistributor} from "../../../src/RewardDistributor.sol";
 import {ThorMigrationEscrow} from "../../../src/ThorMigrationEscrow.sol";
 import {IXMetroDeFiAdapter} from "../../../src/interfaces/IXMetroDeFiAdapter.sol";
 import {IXMetroAdapterAdminFork} from "../XMetroForkBase.sol";
-import {CommissionVault} from "./vendor/CommissionVault.sol";
 
 interface IUniswapV2RouterMainnet {
     function factory() external view returns (address);

@@ -51,8 +51,10 @@ jobs:
             test/adapter/XMetroDeFiAdapter.uups.t.sol \
             test/adapter/XMetroDeFiAdapterV2.sol \
             test/core/XMetroSystem.integration.t.sol \
+            test/core/CommissionVaultConversion.integration.t.sol \
             test/fork-v2/mainnet/AdapterLifecycle.t.sol \
             test/fork-v2/mainnet/CommissionNetPaths.t.sol \
+            test/fork-v2/mainnet/CommissionPayout.t.sol \
             test/fork-v2/mainnet/CrossSourcePaths.t.sol \
             test/fork-v2/mainnet/OneInchSwap.t.sol \
             test/fork-v2/mainnet/SwapRoutes.t.sol \
@@ -112,6 +114,10 @@ jobs:
 
       - name: Run Core tests
         run: FOUNDRY_PROFILE=core forge test -vv
+
+      - name: Check staging vault executor replacement on local Anvil
+        working-directory: staging
+        run: bash test/VaultExecutor.sh
 
       - name: Run Adapter tests
         run: FOUNDRY_PROFILE=adapter forge test -vv
@@ -186,6 +192,11 @@ jobs:
 
       - name: Build
         run: forge build --sizes
+
+      - name: Check CommissionVault ABI
+        run: |
+          diff <(forge inspect CommissionVault abi --json | jq -S .) \
+            <(jq -S . ../xmetro/integration/abi/CommissionVault.json)
 
       - name: Run tests
         run: forge test -vv

@@ -85,25 +85,35 @@ All deploy parameters are in [`staging.env`](staging.env); fixture addresses com
 
 ### What a system deploy does
 
+The staging vault uses the shared SwapExecutor to buy METRO and stake it for xMETRO commission payouts. The script authorizes the vault, configures the staking token, enables xMETRO and verifies each setting. The staging distributor's commission split defaults to zero. Fund the vault with TestUSDC or enable top-ups before [testing payouts](../packages/commission/README.md#payout-tokens).
+
 1. Copies `packages/xmetro` and `packages/commission` to a temp folder and applies `timers.patch`.
 2. Runs the production scripts: `packages/xmetro/script/Deploy.s.sol`, `packages/commission/script/Deploy.s.sol`, then `packages/xmetro/script/DeploySwapExecutor.s.sol` and `packages/xmetro/script/DeployMetroDistributor.s.sol` (V1).
 3. Deploys RateLimitedForwarder with `cast send --create`. The production script `DeployRateLimitedForwarder.s.sol` requires a Safe owner, and the staging owner is a plain wallet.
 4. Sends the owner batch that `DeployMetroDistributor` prints: binds the vault, the distributor, the forwarder and xMETRO, then unpauses the forwarder.
 5. Staging-only steps: grants the new adapter the Maple mock lender permission, seeds the METRO/USDC pool (the owner is a METRO minter only for that mint), and funds the forwarder with TestUSDC.
-6. Checks every binding and that xMETRO's runtime code matches the short-timer build.
+6. Checks the bindings, confirms that [public code registration](../packages/commission/README.md#partner-registration) starts closed on the new vault and verifies that xMETRO's runtime code matches the short-timer build.
 
 MetroDistributorV1 swaps through a deployed SwapExecutor. The executor gets both routers from `deployments/staging.json` (`external.uniswapV2Router`, `external.oneInchRouter`) and the owner batch whitelists the distributor on it. Staging buybacks use dexType 0 against the METRO/USDC V2 pair; 1inch has no route for TestUSDC and staging METRO.
 
 ### What a distributor deploy does
 
-It replaces MetroDistributorV1 and leaves the rest of the system in place, so stakes, the migration window and the funded forwarder carry over. Use it when only the distributor or `packages/swap` changed.
+It replaces MetroDistributorV1 and its SwapExecutor. Stakes, the migration window and the funded forwarder carry over. Use it when only the distributor or `packages/swap` changed.
 
 1. Runs `DeploySwapExecutor.s.sol` and `DeployMetroDistributor.s.sol` (V1) against the current xMETRO, CommissionVault and RateLimitedForwarder from `deployments/staging.json`.
-2. Sends the owner batch: `CommissionVault.setDistributor`, `distributor.setCommissionVault`, `xMETRO.setRewardDistributor`, `forwarder.setRecipient` and `SwapExecutor.setCaller`.
-3. Moves any TestUSDC left on the old distributor to the new one.
-4. Checks every binding, then replaces `system.contracts.MetroDistributorV1` and `system.contracts.SwapExecutor` in `deployments/staging.json`. Each of the two carries its own `sourceCommit`, because `system.sourceCommit` still describes the other contracts. The old addresses go to `retired.distributor-<date>`.
+2. Connects the new distributor to the vault, xMETRO, forwarder and new executor.
+3. If the vault shared the old executor, moves it to the new one with the same caller permission and staking token. The script verifies the new binding before revoking the vault's old permission. It leaves separate and disabled executors, payout settings and registration unchanged.
+4. Moves any TestUSDC left on the old distributor to the new one.
+5. Checks every binding, then replaces `system.contracts.MetroDistributorV1` and `system.contracts.SwapExecutor` in `deployments/staging.json`. Each of the two carries its own `sourceCommit`, because `system.sourceCommit` still describes the other contracts. The old addresses go to `retired.distributor-<date>`.
 
 Afterwards update the MetroDistributorV1 address and deploy block in the metro repo files listed below, and add the SwapExecutor where the app needs it.
+
+To test executor replacement locally without a Base RPC, run these commands from the repository root.
+
+```bash
+(cd packages/xmetro && FOUNDRY_PROFILE=core forge build)
+bash staging/test/VaultExecutor.sh
+```
 
 ### After a system deploy
 
